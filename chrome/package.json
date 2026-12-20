@@ -1,0 +1,1 @@
+{"name":"workbench-existing-chrome","private":true,"type":"module","dependencies":{"chrome-devtools-mcp":"1.14.0"}}

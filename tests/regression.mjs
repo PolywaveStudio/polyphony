@@ -1,0 +1,120 @@
+import {test,after} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {DatabaseSync} from 'node:sqlite';
+import {createHandoffs} from '../handoff.mjs';
+
+const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'polyphony-test-'));
+after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+const ws=tmp+'/scope', outside=ws+'-other', data=tmp+'/cache';
+const env={TMPDIR:os.tmpdir(),HOME:tmp,PATH:process.env.PATH,CODEX_HOME:tmp+'/.codex',WORKBENCH_NO_CLAUDE:'1'};
+const code=tmp+'/app';
+fs.mkdirSync(code);
+for (const f of fs.readdirSync(path.join(import.meta.dirname,'..')).filter(f=>f.endsWith('.mjs')))
+  fs.copyFileSync(path.join(import.meta.dirname,'..',f),code+'/'+f);
+fs.cpSync(path.join(import.meta.dirname,'../service'),code+'/service',{recursive:true});
+fs.writeFileSync(code+'/polyphony.env',[
+  'PORT=4888','POLYPHONY_WORKSPACE="$HOME/scope"','WORKBENCH_DATA_DIR="$HOME/cache"',
+  'CLAUDE_BIN="$HOME/tool a"','CODEX_BIN="$HOME/tool b"','POLYPHONY_INIT=0'
+].join('\n'));
+const node=(args,extra={})=>execFileSync(process.execPath,args,{env:{...env,...extra},cwd:tmp,encoding:'utf8'});
+test('cancel while source/target pending, including failure',async()=>{
+  for(const phase of ['source','target','error']){
+    let resolve,reject,sent=0;
+    const waiting=new Promise((ok,bad)=>{resolve=ok;reject=bad});
+    const h=createHandoffs({file:tmp+'/'+phase+'.json',getConv:()=>({src:'codex',title:'demo'}),
+      busy:id=>phase==='target'&&id==='source'?false:waiting,dispatch:()=>({id:++sent})});
+    const {key}=h.create({key:'demo_request_001',source:'source',target:'target',agent:'codex',summary:'test'});
+    const run=h.tick(); await Promise.resolve();
+    h.cancel(key);
+    if(phase==='error') reject(Error('offline')); else resolve(false);
+    await run;await h.tick();assert.equal(sent,0);assert.equal(h.get(key).status,'cancelled');
+  }
+});
+test('configuration from another cwd; no implicit template',()=>{
+  const out=node(['--input-type=module','-e',`await import(${JSON.stringify(code+'/indexer.mjs')});const {CLAUDE_BIN,CODEX_BIN,WORKBENCH_DATA_DIR,PORT}=process.env;console.log(JSON.stringify({CLAUDE_BIN,CODEX_BIN,WORKBENCH_DATA_DIR,PORT}))`]);
+  const e=JSON.parse(out);
+  assert.equal(e.CLAUDE_BIN,tmp+'/tool a');assert.equal(e.CODEX_BIN,tmp+'/tool b');
+  assert.equal(e.WORKBENCH_DATA_DIR,data);assert.equal(e.PORT,'4888');
+  assert.ok(!fs.existsSync(ws+'/TASKS.md'));
+  assert.equal(JSON.parse(node([code+'/config.mjs','--service'],{PORT:'4999'})).port,4999);
+});
+test('workspace-specific history and offline proxy failure',()=>{
+  const getPath=workspace=>node(['--input-type=module','-e',`const cfg=await import(${JSON.stringify(code+'/config.mjs')});console.log(cfg.INDEX_DB)`],{POLYPHONY_WORKSPACE:workspace});
+  assert.notEqual(getPath(ws),getPath(outside));
+  node(['--input-type=module','-e',`
+    await import(${JSON.stringify(code+'/config.mjs')});
+    const {prepareRestrictedLaunch}=await import(${JSON.stringify(code+'/restricted-launch.mjs')});
+    const assert=await import('node:assert/strict');
+    await assert.rejects(prepareRestrictedLaunch('stub',[],{probe:()=>false}),/代理不可用/);
+  `],{POLYPHONY_PROXY:'http://127.0.0.1:7890'});
+});
+test('manager probes configured port without touching launchd',()=>{
+  execFileSync('python3',['-c',`
+from manage import Manager
+from types import SimpleNamespace
+seen=[]
+def run(args):
+ seen.append(args)
+ return SimpleNamespace(stdout='')
+m=Manager('..',run=run)
+m.listener()
+assert m.port==4888 and '-iTCP:4888' in seen[0]
+`],{cwd:code+'/service',env});
+});
+test('workspace, both sources, new projects, history and degraded mode',async()=>{
+  Object.assign(process.env,env,{POLYPHONY_INIT:'1',POLYPHONY_WORKSPACE:ws,WORKBENCH_DATA_DIR:data});
+  const idx=await import(code+'/indexer.mjs');
+  assert.equal(idx.readTasks()[0].project,'示例');
+  const ts='2026-01-01T00:00:00Z';
+  const dir=tmp+'/.claude/projects/fixture';
+  fs.mkdirSync(dir,{recursive:true});fs.mkdirSync(outside);
+  fs.symlinkSync(outside,ws+'/alias');
+  for (const [id,cwd] of [['yes',ws],['no',outside],['alias',ws+'/alias']])
+    fs.writeFileSync(dir+'/'+id+'.jsonl',JSON.stringify({type:'user',uuid:id,cwd,timestamp:ts,message:{content:'T100 项目/Alpha/ demo'}})+'\n');
+  fs.mkdirSync(env.CODEX_HOME);
+  const c=new DatabaseSync(env.CODEX_HOME+'/state_5.sqlite');
+  c.exec('CREATE TABLE threads(id TEXT,rollout_path TEXT,title TEXT,cwd TEXT,created_at INTEGER,archived INTEGER,source TEXT)');
+  for(const [id,cwd] of [['ok',ws],['out',outside]]){
+    const f=tmp+'/'+id+'.jsonl';
+    fs.writeFileSync(f,JSON.stringify({type:'response_item',timestamp:ts,payload:{type:'message',role:'user',content:[{text:'T100 test'}]}})+'\n');
+    c.prepare('INSERT INTO threads VALUES(?,?,?,?,?,?,?)').run(id,f,'demo',cwd,1700000000,0,'vscode');
+  }
+  await idx.buildIndex();
+  const db=idx.openDb();
+  assert.deepEqual(db.prepare('SELECT id FROM convs ORDER BY id').all().map(r=>r.id),['claude:yes','codex:ok']);
+  assert.match(node([code+'/history.mjs','claude:yes','--json']),/T100/);
+  fs.mkdirSync(ws+'/项目/Alpha');
+  fs.appendFileSync(ws+'/TASKS.md','\n| T100 | Test | Claude | doing | 项目/Alpha/ | x | y |\n');
+  c.exec('ALTER TABLE threads ADD COLUMN thread_source TEXT; ALTER TABLE threads ADD COLUMN name TEXT');
+  await idx.buildIndex();
+  assert.equal(idx.readTasks().find(t=>t.id==='T100').project,'Alpha');
+  assert.equal(JSON.parse(db.prepare("SELECT projects FROM convs WHERE id='claude:yes'").get().projects).Alpha,1);
+  c.exec('DROP TABLE threads');c.close();
+  fs.writeFileSync(ws+'/new.md','new');
+  await assert.rejects(idx.buildIndex(),/Codex/);
+  assert.ok(db.prepare("SELECT 1 FROM files WHERE path='new.md'").get());
+  db.close();
+});
+
+test('transcript tail: appended, split, rewritten and truncated files match a full read', async()=>{
+  const {tailReader,scriptOnly}=await import('../transcript-tail.mjs');
+  const file=tmp+'/tail.jsonl'; let lines=0;
+  const read=tailReader({fresh:()=>[],line:(s,b)=>{lines++;s.push(b.toString())}});
+  const get=()=>read(file,({state,rest})=>[[...state],rest?rest.toString():'']);
+  fs.writeFileSync(file,'一\n二\n'); assert.deepEqual(await get(),[['一','二'],'']);
+  const three=Buffer.from('三\n四'); // 切在多字节字符中间
+  fs.appendFileSync(file,three.subarray(0,2)); assert.equal((await get())[0].length,2);
+  fs.appendFileSync(file,three.subarray(2));
+  for(const r of await Promise.all([get(),get(),get()]))assert.deepEqual(r,[['一','二','三'],'四']);
+  assert.equal(lines,3); // 每行只处理一次，并发也不重复
+  fs.writeFileSync(file,'甲\n乙\n丙\n丁\n戊\n'); assert.deepEqual((await get())[0],['甲','乙','丙','丁','戊']);
+  fs.writeFileSync(file,'甲\n'); assert.deepEqual((await get())[0],['甲']);
+  fs.rmSync(file); await assert.rejects(get());
+  fs.writeFileSync(file,'{"entrypoint":"sdk-cli"}\n'); assert.equal(await scriptOnly(file),true);
+  fs.appendFileSync(file,'{"entrypoint":"claude-vscode"}\n'); assert.equal(await scriptOnly(file),false);
+  assert.equal(await scriptOnly(tmp+'/没有.jsonl'),false);
+});
