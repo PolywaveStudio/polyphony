@@ -118,3 +118,32 @@ test('transcript tail: appended, split, rewritten and truncated files match a fu
   fs.appendFileSync(file,'{"entrypoint":"claude-vscode"}\n'); assert.equal(await scriptOnly(file),false);
   assert.equal(await scriptOnly(tmp+'/没有.jsonl'),false);
 });
+
+// 对话正文来自模型，可能夹带网页或文件里的内容。渲染后只允许固定的标签和属性，任何写法都不能带出事件属性。
+test('message markdown: nested links and file paths cannot inject attributes', async()=>{
+  const vm=await import('node:vm'),root=path.join(import.meta.dirname,'..');
+  const page=fs.readFileSync(root+'/index.html','utf8'),pick=re=>{const m=page.match(re);assert.ok(m,String(re));return m[0]};
+  const el=()=>({append(){}}),ctx=vm.createContext({window:{},document:{addEventListener(){},createElement:el,head:el(),body:el()},CURCONV:null});
+  vm.runInContext(fs.readFileSync(root+'/artifact-client.js','utf8')+'\nvar WorkbenchArtifacts=window.WorkbenchArtifacts||globalThis.WorkbenchArtifacts;\n'
+    +pick(/^const esc = .*$/m)+'\n'+pick(/^function md\(src\)\{[\s\S]*?^\}/m)+'\n'+pick(/^function inline\(t\)\{[\s\S]*?^\}/m),ctx);
+  const md=(text,cwd)=>{ctx.CURCONV=cwd?{cwd,project:'示例'}:null;ctx.src=text;return vm.runInContext('md(src)',ctx)};
+  // 按浏览器的规则拆属性：引号里的内容整体算值，引号外的都算属性名
+  const attrs=html=>[...html.matchAll(/<[a-z][a-z0-9]*((?:[^>"]|"[^"]*")*)>/g)].flatMap(m=>[...m[1].matchAll(/([^\s"=\/>]+)(?:\s*=\s*("[^"]*"|[^\s>]+))?/g)].map(a=>a[1]));
+  const ok=new Set(['href','target','rel','data-artifact-open']),x='onmouseover=window.__x=3//';
+  for(const text of [
+    `[报告](<https://a.test/[b](https://y/${x})>)`, `[报告](</t/[b](https://y/${x})/a.md>)`,
+    `看 \`/t/[b](https://y/${x})/a.md\``, `看 \`/t/[b](<https://y/${x}>)/a.md\``, `\`项目/x/[b](https://y/${x})/a.md\``,
+    `| 甲 | 乙 |\n|---|---|\n| \`/t/[b](https://y/${x})/a.md\` | 值 |`, `**[a](https://x/**${x}) b**`, `[a](https://x/\`${x}) \`${x}\``,
+    `<img src=x onerror=${x}>`, `[a](javascript:${x})`
+  ]) for(const cwd of ['','/w/项目/示例']){
+    const html=md(text,cwd);
+    assert.deepEqual(attrs(html).filter(a=>!ok.has(a)),[],text+'\n'+html);
+    assert.doesNotMatch(html,/href="javascript:/i);
+  }
+  // 正常写法照旧
+  assert.equal(md('[文档](https://a.test/x?a=1&b=2)'),'<p><a href="https://a.test/x?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">文档</a></p>');
+  assert.match(md('[报告](/t/报告.md)'),/^<p><a href="\/api\/artifacts\/meta\?path=[^"]+" data-artifact-open="\/t\/报告\.md">报告<\/a><\/p>$/);
+  assert.match(md('见 `/t/a.md`'),/data-artifact-open="\/t\/a\.md"><code>\/t\/a\.md<\/code><\/a>/);
+  assert.equal(md('[`run`](https://a.test/) 用 `npm test`，**重点**'),'<p><a href="https://a.test/" target="_blank" rel="noopener noreferrer"><code>run</code></a> 用 <code>npm test</code>，<strong>重点</strong></p>');
+  assert.equal(md('| 名 | 值 |\n|---|---|\n| a | `b` |'),'<table><tr><th>名</th><th>值</th></tr><tr><td>a</td><td><code>b</code></td></tr></table>');
+});

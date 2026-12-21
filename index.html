@@ -1716,7 +1716,6 @@ function md(src){
 }
 function inline(t){
   return WorkbenchArtifacts.links(t).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
-    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>')
     .replace(/^#{1,6}\s+/,'').replace(/^\s*[-*]\s+/,'• ');
 }
 const taskName = id => (TASKS.find(t=>t.id===id)||{}).name || '';
