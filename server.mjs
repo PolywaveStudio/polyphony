@@ -879,12 +879,10 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { approved: approved === true, reason: approved === true ? 'user' : reason || 'closed' });
     }
     if (req.method === 'POST' && req.headers['x-workbench'] === '1') {
-      if (['/api/handoffs/native','/api/chat/new-in-vscode'].includes(u.pathname)) return send(res,403,{error:'此入口已停用，请在工作台内继续。'});
       if(u.pathname==='/api/thread/switch'){const payload=JSON.parse(await readBody(req));const prepared=attachmentStore.prepare(payload.text,payload.attachments||[]);const r=await threads.switchTo({...payload,text:prepared.text,images:prepared.images});send(res,200,r);void handoffs.tick().catch(e=>console.error('接力检查：',e.message));return;}
       if(u.pathname==='/api/handoffs'){const r=handoffs.create(JSON.parse(await readBody(req)));send(res,200,r);void handoffs.tick().catch(e=>console.error('接力检查：',e.message));return;}
       if(u.pathname==='/api/handoffs/retry'){const r=handoffs.retry(q.key);await handoffs.tick();return send(res,200,r);}
       if(u.pathname==='/api/handoffs/cancel')return send(res,200,handoffs.cancel(q.key));
-      if(u.pathname==='/api/handoffs/native'){const r=handoffs.get(q.key);if(!r||r.status!=='native_confirmation')throw Error('没有待确认的新建Claude交接');const prompt=`任务交接 ${r.key}\n来源：${r.sourceTitle}（${r.source}）\n来源项目：${r.project}\n\n${r.summary}\n请先核对工作目录、权限与文件，保留已确认要求。`;execFile('open',['-a','Visual Studio Code',WORKSPACE],()=>setTimeout(()=>execFile('open',[`vscode://anthropic.claude-code/open?prompt=${encodeURIComponent(prompt)}`]),1200));return send(res,200,{ok:true,status:'native_confirmation'});}
       if(u.pathname==='/api/settings'){const body=JSON.parse(await readBody(req)||'{}');return send(res,200,permissionSettings.set(body.approvalMode));}
       if (u.pathname === '/api/presence') return send(res, 200, presence.set(q.state, { expectedSince: q.since }));
       if (u.pathname === '/api/decisions/close') {currentDecisions();return send(res,200,presence.close(q.id,q.fp));}
@@ -951,14 +949,6 @@ const server = http.createServer(async (req, res) => {
           if(requestId&&jobJournal.closeUnaccepted(requestId))return send(res,400,{receipt:'rejected',error:e.message});
           throw e;
         }
-      }
-      if (u.pathname === '/api/chat/new-in-vscode') {
-        // Claude 新建对话放在 VS Code 里创建（工作台直接创建的会话不会出现在 VS Code 会话列表），内容预先填进输入框，由用户确认发送
-        const text = (await readBody(req)).trim();
-        if (!text) throw new Error('消息是空的');
-        execFile('open', ['-a', 'Visual Studio Code', WORKSPACE], () =>
-          setTimeout(() => execFile('open', [`vscode://anthropic.claude-code/open?prompt=${encodeURIComponent(text)}`]), 1200));
-        return send(res, 200, { ok: true });
       }
       if (u.pathname === '/api/assign') {
         if (!db.prepare('SELECT 1 FROM convs WHERE id=?').get(q.id)) throw new Error('找不到这条对话');
