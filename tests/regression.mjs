@@ -299,7 +299,7 @@ try{const l=await prepareCurrentChromeLaunch(process.execPath,[a,...ports],{call
   const ports=port(proxy);
   try{
     assert.deepEqual(await run('0'),{proxy:'通',direct:'EPERM',callback:'通',env:P});
-    assert.deepEqual(await run('1'),{proxy:'通',direct:'通',callback:'通',env:P}); // 只有环境变量，没有系统级限制：README 须如实说明
+    assert.deepEqual(await run('1'),{proxy:'通',direct:'通',callback:'通',env:P}); // 只有环境变量，没有系统级限制
   }finally{for(const s of [direct,callback])s.close()}
   // 代理停掉后，两种模式都不启动 Agent
   await new Promise(ok=>proxy.close(ok));

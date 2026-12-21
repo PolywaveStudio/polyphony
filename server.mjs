@@ -879,7 +879,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { approved: approved === true, reason: approved === true ? 'user' : reason || 'closed' });
     }
     if (req.method === 'POST' && req.headers['x-workbench'] === '1') {
-      if (['/api/handoffs/native','/api/chat/new-in-vscode'].includes(u.pathname)) return send(res,403,{error:'原客户端不受工作台代理门禁保护，此入口已停用。请在工作台内继续。'});
+      if (['/api/handoffs/native','/api/chat/new-in-vscode'].includes(u.pathname)) return send(res,403,{error:'此入口已停用，请在工作台内继续。'});
       if(u.pathname==='/api/thread/switch'){const payload=JSON.parse(await readBody(req));const prepared=attachmentStore.prepare(payload.text,payload.attachments||[]);const r=await threads.switchTo({...payload,text:prepared.text,images:prepared.images});send(res,200,r);void handoffs.tick().catch(e=>console.error('接力检查：',e.message));return;}
       if(u.pathname==='/api/handoffs'){const r=handoffs.create(JSON.parse(await readBody(req)));send(res,200,r);void handoffs.tick().catch(e=>console.error('接力检查：',e.message));return;}
       if(u.pathname==='/api/handoffs/retry'){const r=handoffs.retry(q.key);await handoffs.tick();return send(res,200,r);}

@@ -2505,7 +2505,7 @@ function lockedHandoffHtml(src,id){
     ?`<p>这条对话正在 Codex 桌面版里打开，工作台不能同时写入。</p><div class="actions"><button class="btn primary ink" type="button" data-act="fork-here" data-id="${esc(id)}">在工作台另开一条继续</button><button class="btn" type="button" data-act="to-client" data-src="codex" data-raw="${esc(raw)}">送到 Codex 桌面版</button><span class="note">另开一条：分出新对话在工作台里继续，可用工作台的浏览器。送到桌面版：在 Codex 里打开原对话并填好消息，按回车即可。</span></div>`
     :`<p>这条对话正在 VS Code 里打开，同一条对话两边同时写会乱，所以工作台不直接发。</p><div class="actions"><button class="btn primary ink" type="button" data-act="to-client" data-src="claude" data-id="${esc(id)}">复制并切到 VS Code</button><span class="note">VS Code 会切到这条对话，你按 ⌘V 再回车；回复会自动显示在这里。</span></div>`;
 }
-// T114：用户 2026-12-01 明确开放。出站由代理 TUN 接管，恢复「送到 Codex 桌面版」（桌面版流量不经工作台的代理检查）
+// 把没发出的内容带到原客户端继续：Codex 用深链接填入，VS Code 先复制再切过去
 async function handToClient(b){
   const box=b.closest('.msg')?.parentElement, text=box?._handoffText||'';
   if(!text) return toast('没有找到要发送的内容');
@@ -2520,7 +2520,7 @@ async function handToClient(b){
   if(r.error) return toast('已复制，但没能切到 VS Code：'+r.error);
   b.closest('.actions').outerHTML='<p class="note">已复制并切到 VS Code。在那边按 ⌘V 再回车，进展会自动显示在这里。</p>';
 }
-// T114：对话被桌面版占用时，分叉成新对话在工作台继续（仍走工作台代理门禁）
+// 对话被桌面版占用时，分叉成新对话在工作台继续
 async function forkHere(b){
   const box=b.closest('.msg')?.parentElement, text=box?._handoffText||'', from=b.dataset.id;
   if(!text) return toast('没有找到要发送的内容');

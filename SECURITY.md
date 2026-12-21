@@ -18,6 +18,5 @@
 - 工作台只监听 `127.0.0.1`，没有登录密码。能在这台电脑上以你的身份运行的程序，也能访问它。请不要用端口转发或反向代理把它公开到网上。
 - Agent 能做什么，取决于你选的审批方式和 Claude Code、Codex 自己的权限设置。「完全访问权限」会跳过大部分审批，只用于一条对话的下一次发送。
 - 手机传图开启后，会在 `4778` 端口接受同一网络里的上传，30 分钟后自动关闭。
-- 代理设置能保证什么、不能保证什么，见 [README](README.md#使用代理)。
 
 *To report a vulnerability, please use GitHub's private "Report a vulnerability" form under the Security tab rather than a public issue.*

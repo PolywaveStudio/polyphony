@@ -111,31 +111,13 @@ my-workspace/
 |---|---|---|
 | `POLYPHONY_WORKSPACE` | 工作区路径 | `~/my-workspace` |
 | `PORT` | 端口 | `4777` |
-| `POLYPHONY_PROXY` | 让工作台启动的 Claude / Codex 走这个本机代理。能保证到什么程度，见[使用代理](#使用代理) | 不设，按本机网络 |
 | `CLAUDE_BIN` | Claude Code 可执行文件 | `~/.local/bin/claude`、Homebrew 等常见位置，再找 PATH 里的 `claude` |
 | `CODEX_BIN` | Codex 可执行文件 | ChatGPT 桌面版自带的，否则 PATH 里的 `codex` |
 | `POLYPHONY_INIT` | 设为 `0` 不自动生成 `TASKS.md` 模板 | 开 |
 | `WORKBENCH_DATA_DIR` | 索引与大部分状态的目录，不含全部数据，见[数据放在哪](#数据放在哪) | `data/` |
-| `WORKBENCH_CURRENT_CHROME` | 设为 `1` 时，Agent 可以操作你正在用的 Chrome。会改变代理的保证范围，见[使用代理](#使用代理) | 关 |
+| `WORKBENCH_CURRENT_CHROME` | 设为 `1` 时，Agent 可以操作你正在用的 Chrome。使用前先在 `chrome/` 里运行 `npm install`，并在 Chrome 里同意连接 | 关 |
 | `WORKBENCH_NO_CLAUDE` | 设为 `1` 时，不在后台查询 Claude 订阅用量 | 不设 |
 | `WORKBENCH_PROTECTED_ROOTS` | 不允许移进回收站的目录，相对工作区，逗号分隔 | 不设 |
-
-### 使用代理
-
-设置 `POLYPHONY_PROXY` 后，每次启动 Agent 前都会先确认代理端口能连上。连不上就不启动，消息留在输入框里。启动之后的保证，取决于有没有开启 `WORKBENCH_CURRENT_CHROME`：
-
-| | 默认 | `WORKBENCH_CURRENT_CHROME=1` |
-|---|---|---|
-| 启动前确认代理端口可用 | 是 | 是 |
-| 把代理地址写进 Agent 的环境变量 | 是 | 是 |
-| 用 macOS 沙箱限制 Agent 进程，只能连代理和工作台自己的端口 | 是 | **否** |
-| 不理会环境变量的程序会怎样 | 连接被系统拒绝 | **可能不经过代理** |
-
-- **开启后由你的系统网络决定。** 操作现有 Chrome 时不能加这层沙箱限制，工作台只能检查端口和设置环境变量。Chrome 访问网页走它自己和系统的网络设置。需要全部流量都走代理时，请在代理软件里开启 TUN（虚拟网卡）等系统级模式，并确认它在运行；工作台不会检查这一项。
-- **使用前**先在 `chrome/` 里运行 `npm install`，并在 Chrome 里同意连接。
-- **「确认代理端口可用」只说明有程序在监听**，不代表它一定能连到外网，也不检查出口在哪里。
-- **不在保证范围内的**：工作台自带的独立 Chrome 会带代理参数启动，但没有上面的沙箱限制。点「在 VS Code 继续」或「在 Codex 继续」打开的原客户端，按它们自己的网络设置联网。
-- 不设 `POLYPHONY_PROXY` 时，一切按本机网络。
 
 ## 数据与隐私
 
