@@ -1,15 +1,41 @@
 #!/usr/bin/env python3
 """单一用户服务管理入口。所有停止动作都先检查健康接口与进程归属。"""
-import argparse,json,os,plistlib,socket,subprocess,time,urllib.request
+import argparse,functools,json,os,plistlib,re,socket,subprocess,time,urllib.request
 from pathlib import Path
 LABEL='local.polyphony.server';LEGACY='local.polyphony'
+NODE_MAJOR=24
+SYSTEM_BIN=['/usr/local/bin','/opt/homebrew/bin','/opt/local/bin']
+@functools.lru_cache(None)
+def find_node():
+ """launchd 不读终端配置，PATH 里没有 nvm 等工具装的 Node。先看当前 PATH，再看各工具的固定位置，跳过版本太旧的。"""
+ home=Path.home();env=os.environ
+ newest=lambda base,sub:[str(d/sub) for d in sorted(Path(base).glob('v*'),key=lambda d:[int(n) for n in re.findall(r'\d+',d.name)],reverse=True)]
+ dirs=[d for d in env.get('PATH','').split(':') if d]+SYSTEM_BIN+[str(home/d) for d in ['.local/bin','.npm-global/bin','.volta/bin']]
+ dirs+=newest(Path(env.get('NVM_DIR') or home/'.nvm')/'versions/node','bin')
+ for base in [env.get('FNM_DIR'),home/'.local/share/fnm',home/'Library/Application Support/fnm',home/'.fnm']:
+  if base:dirs+=newest(Path(base)/'node-versions','installation/bin')
+ dirs+=[str(home/d) for d in ['.asdf/shims','.local/share/mise/shims','.nodenv/shims']]
+ old=[]
+ for d in dict.fromkeys(dirs):
+  node=Path(d)/'node'
+  # fnm 给每个终端建的临时目录关掉就没了，换成真实位置
+  if 'fnm_multishells' in d:node=node.resolve()
+  if not os.access(node,os.X_OK):continue
+  try:v=subprocess.run([str(node),'-p','process.versions.node'],capture_output=True,text=True,timeout=10).stdout.strip()
+  except (OSError,subprocess.TimeoutExpired):continue
+  if re.match(r'\d+\.',v) and int(v.split('.')[0])>=NODE_MAJOR:return str(node)
+  if v:old.append(f'{node}（{v}）')
+ raise RuntimeError(f'找不到 Node.js {NODE_MAJOR} 或更新的版本'+('，只找到：'+'、'.join(old) if old else '')+'。装好后在能运行 node 的终端里重新执行 service/install.sh')
 def config(root):
  root=Path(root).resolve();home=Path.home()
- return {'Label':LABEL,'ProgramArguments':['/bin/zsh',str(root/'service/run.sh')],'WorkingDirectory':str(root),'RunAtLoad':True,'KeepAlive':True,'ThrottleInterval':5,'EnvironmentVariables':{'PATH':'/usr/local/bin:/opt/homebrew/bin:'+str(home/'.local/bin')+':'+str(home/'.npm-global/bin')+':/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path','LANG':'C.UTF-8','LC_ALL':'C.UTF-8'},'StandardErrorPath':str(root/'data/service.log'),'StandardOutPath':str(root/'data/service-launch.log')}
+ path='/usr/local/bin:/opt/homebrew/bin:'+str(home/'.local/bin')+':'+str(home/'.npm-global/bin')+':/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path'
+ node=str(Path(find_node()).parent)
+ if node not in path.split(':'):path=node+':'+path
+ return {'Label':LABEL,'ProgramArguments':['/bin/zsh',str(root/'service/run.sh')],'WorkingDirectory':str(root),'RunAtLoad':True,'KeepAlive':True,'ThrottleInterval':5,'EnvironmentVariables':{'PATH':path,'LANG':'C.UTF-8','LC_ALL':'C.UTF-8'},'StandardErrorPath':str(root/'data/service.log'),'StandardOutPath':str(root/'data/service-launch.log')}
 def allow_stop(health,children):
  if health.get('schema')!=1 or not health.get('canRestart') or health.get('activeJobs') or health.get('pendingHandoffs') or children:raise RuntimeError('有任务、接力或未确认的子进程，未停止服务；请空闲后重试')
 def service_options(root):
- raw=subprocess.check_output(['node',str(Path(root)/'config.mjs'),'--service'],text=True)
+ raw=subprocess.check_output([find_node(),str(Path(root)/'config.mjs'),'--service'],text=True)
  return json.loads(raw)
 
 def load_health(port):
@@ -118,8 +144,10 @@ class Manager:
  def status(self):
   return {'label':LABEL,'registered':self.registered(),'persistentConfig':self.plist.exists(),'legacyRegistered':self.registered(LEGACY),'legacyConfig':(self.agents/(LEGACY+'.plist')).exists()}
 if __name__=='__main__':
- parser=argparse.ArgumentParser();parser.add_argument('action',choices=['plan','status','install','start','restart','uninstall']);parser.add_argument('--open',action='store_true');args=parser.parse_args();manager=Manager(Path(__file__).resolve().parent.parent)
+ parser=argparse.ArgumentParser();parser.add_argument('action',choices=['plan','status','install','start','restart','uninstall','node']);parser.add_argument('--open',action='store_true');args=parser.parse_args()
  try:
+  if args.action=='node':print(find_node());raise SystemExit(0)
+  manager=Manager(Path(__file__).resolve().parent.parent)
   result={'label':LABEL,'config':config(manager.root)} if args.action=='plan' else getattr(manager,args.action)();print(json.dumps(result,ensure_ascii=False,indent=2))
   if args.open:subprocess.run(['/usr/bin/open',f'http://127.0.0.1:{manager.port}'],check=True)
  except Exception as e:print(json.dumps({'ok':False,'error':str(e)},ensure_ascii=False));raise SystemExit(1)

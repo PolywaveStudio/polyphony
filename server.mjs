@@ -791,6 +791,8 @@ const threads=createThreads({file:process.env.WORKBENCH_THREAD_FILE||path.join(p
 
 const CHAT_RECEIPT_ID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const server = http.createServer(async (req, res) => {
+  // 其他网站不能把工作台嵌进自己的页面诱导点击；工作台自己的成果预览同源，不受影响。预览接口另设的 CSP 会替换这里的 CSP，X-Frame-Options 仍在。
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN'); res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
   // 只接受本机地址访问，防止其他网页借浏览器读数据
   const host = req.headers.host || '';
   if (host !== `${HOST}:${PORT}` && host !== `localhost:${PORT}`) return send(res, 403, { error: 'forbidden' });

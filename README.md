@@ -71,6 +71,8 @@ service/uninstall.sh                  # 卸载
 
 之后双击 `start.command` 即可打开。
 
+服务会自己找 Node.js 24 或更新的版本，Homebrew、官方安装包、nvm、fnm、Volta、asdf、mise 和 nodenv 装的都能找到；装在别处时，在能运行 `node` 的终端里执行 `service/install.sh`，会记下它的位置。
+
 ## 工作区约定
 
 工作区是你放项目的文件夹，Polyphony 认这几样：

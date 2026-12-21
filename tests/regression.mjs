@@ -147,3 +147,43 @@ test('message markdown: nested links and file paths cannot inject attributes', a
   assert.equal(md('[`run`](https://a.test/) 用 `npm test`，**重点**'),'<p><a href="https://a.test/" target="_blank" rel="noopener noreferrer"><code>run</code></a> 用 <code>npm test</code>，<strong>重点</strong></p>');
   assert.equal(md('| 名 | 值 |\n|---|---|\n| a | `b` |'),'<table><tr><th>名</th><th>值</th></tr><tr><td>a</td><td><code>b</code></td></tr></table>');
 });
+
+// 自启动没有终端里的 PATH。版本管理工具装的 Node 也要找得到，太旧的要跳过，找不到要说清楚。
+test('service finds Node from version managers and skips old ones',()=>{
+  const home=tmp+'/nodes',put=(dir,v)=>{fs.mkdirSync(home+'/'+dir,{recursive:true});fs.writeFileSync(home+'/'+dir+'/node','#!/bin/sh\necho '+v+'\n',{mode:0o755})};
+  const find=(PATH='/usr/bin:/bin')=>execFileSync('python3',['-c',`
+import manage
+manage.SYSTEM_BIN=[]
+try: print(manage.find_node())
+except RuntimeError as e: print('ERR',e)
+`],{cwd:code+'/service',env:{HOME:home,PATH},encoding:'utf8'}).trim();
+  fs.mkdirSync(home);
+  assert.match(find(),/^ERR .*Node\.js 24/);
+  put('.nvm/versions/node/v9.0.0/bin','9.0.0');put('.nvm/versions/node/v22.1.0/bin','22.1.0');
+  assert.match(find(),/^ERR .*22\.1\.0/);
+  put('.local/share/fnm/node-versions/v24.1.0/installation/bin','24.1.0');
+  assert.equal(find(),home+'/.local/share/fnm/node-versions/v24.1.0/installation/bin/node');
+  put('.nvm/versions/node/v24.2.0/bin','24.2.0');put('.nvm/versions/node/v24.10.0/bin','24.10.0');
+  assert.equal(find(),home+'/.nvm/versions/node/v24.10.0/bin/node');
+  put('mine','25.0.0'); // 安装时终端里正在用的优先，并写进自启动配置
+  assert.equal(find(home+'/mine:/usr/bin:/bin'),home+'/mine/node');
+  const plan=execFileSync('python3',['-c',"import manage;manage.SYSTEM_BIN=[];print(manage.config('..')['EnvironmentVariables']['PATH'])"],{cwd:code+'/service',env:{HOME:home,PATH:home+'/mine:/usr/bin:/bin'},encoding:'utf8'});
+  assert.ok(plan.startsWith(home+'/mine:/usr/local/bin:'),plan);
+  put('old','18.0.0');
+  assert.equal(find(home+'/old:/usr/bin:/bin'),home+'/.nvm/versions/node/v24.10.0/bin/node');
+});
+
+test('other sites cannot frame the workbench',async()=>{
+  const {spawn}=await import('node:child_process'),{default:http}=await import('node:http');
+  for(const f of fs.readdirSync(path.join(import.meta.dirname,'..')).filter(f=>/\.(js|html)$/.test(f)))fs.copyFileSync(path.join(import.meta.dirname,'..',f),code+'/'+f);
+  fs.cpSync(path.join(import.meta.dirname,'../chrome'),code+'/chrome',{recursive:true});
+  const home=tmp+'/frame';fs.mkdirSync(home);
+  const child=spawn(process.execPath,['--no-warnings','server.mjs'],{cwd:code,env:{...env,HOME:home,PORT:'4889',POLYPHONY_WORKSPACE:home+'/ws',POLYPHONY_INIT:'1',WORKBENCH_DATA_DIR:home+'/data',WORKBENCH_CURRENT_CHROME:'0'},stdio:'ignore'});
+  try{
+    const get=p=>new Promise((ok,no)=>http.get('http://127.0.0.1:4889'+p,r=>{r.resume();ok(r)}).on('error',no));
+    let r;for(let i=0;i<60&&!r;i++){r=await get('/').catch(()=>null);if(!r)await new Promise(z=>setTimeout(z,150))}
+    assert.equal(r?.statusCode,200);
+    for(const p of ['/','/api/health','/api/nope','/api/artifacts/raw?path=x']){const h=(await get(p)).headers;assert.equal(h['x-frame-options'],'SAMEORIGIN',p)}
+    assert.match(r.headers['content-security-policy'],/frame-ancestors 'self'/);
+  }finally{child.kill()}
+});
