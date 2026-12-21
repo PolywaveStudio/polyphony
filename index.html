@@ -2466,7 +2466,7 @@ const QUEUE=new Map(), LASTSENT=new Map(), pausedQueues=new Set();
 function renderQueued(id){
   chatRoot().querySelectorAll('.msg.queued').forEach(n=>n.remove());
   const q=QUEUE.get(id), f=chatRoot().querySelector('.col form[data-chat]'); if(!q?.length||!f||f.dataset.chat!==id) return;
-  f.insertAdjacentHTML('beforebegin',q.map((m,i)=>`<section class="msg user queued"><div class="body">${messageHtml([m.text,...m.attachments.map(a=>'〔工作台附件〕'+JSON.stringify(a))].join('\n'),'user')}</div><div class="qnote">${pausedQueues.has(id)?'已暂停':'排队中'} · 第 ${i+1} 条 <button type="button" class="linkbtn" data-act="unqueue" data-i="${i}">撤回</button>${i===0?'<button type="button" class="linkbtn" data-act="resume-queue">发送下一条</button>':''}</div></section>`).join(''));
+  f.insertAdjacentHTML('beforebegin',q.map((m,i)=>`<section class="msg user queued"><div class="body">${messageHtml([m.text,...m.attachments.map(a=>'〔工作台附件〕'+JSON.stringify(a))].join('\n'),'user')}</div><div class="qnote">${pausedQueues.has(id)?'已暂停':'排队中'} · 第 ${i+1} 条${m.full?' · 完全访问':''} <button type="button" class="linkbtn" data-act="unqueue" data-i="${i}">撤回</button>${i===0?'<button type="button" class="linkbtn" data-act="resume-queue">发送下一条</button>':''}</div></section>`).join(''));
 }
 function drainQueue(id, manual=false){
   if(liveChats.has(id) || (pausedQueues.has(id)&&!manual)) return;
@@ -2481,7 +2481,7 @@ function drainQueue(id, manual=false){
   }
   pausedQueues.delete(id);
   const m=q.shift(); if(!q.length) QUEUE.delete(id);
-  f._queuedModel=m.model; f._queuedEffort=m.effort;
+  f._queuedModel=m.model; f._queuedEffort=m.effort; f._queuedFull=!!m.full;
   renderQueued(id);
   f.text.value=m.text; f.attachments=m.attachments; renderAttachments(f,false); f._fromQueue=true; f.requestSubmit();
 }
@@ -2581,7 +2581,7 @@ function showNewChat(project,prefill='',agent=''){
   if(!project)return toast('先进入一个项目，再新建对话');
   setMode('new'); document.body.classList.remove('drawer');
   try{sessionStorage.setItem('workbench.lastProject',project)}catch{}
-  sel='new:'+project; markCurrent(); renderSide();
+  sel='new:'+project; markCurrent(); renderSide(); fullOnce.delete('new');
   reader.innerHTML=`<div class="head bar">${menuBtn()}<span class="crumb2"><b data-new-heading>新建对话</b></span></div>
     <div class="col" data-new-chat>
       ${prefill?`<p class="note" data-new-brief>${agent?'指令已填好，看过再发送。':'已带上任务简报，可以先编辑。'}</p>`:''}
@@ -2593,7 +2593,7 @@ function showNewChat(project,prefill='',agent=''){
         <div class="cbox">
           <textarea name="text" class="${prefill?'filled':''}" placeholder="写下要做什么 · ⌘Enter 发送" aria-label="消息" style="height:${prefill?260:120}px">${prefill?esc(prefill):''}</textarea>
           ${attachmentPicker()}
-          <div class="row2 show">${approvalPickHtml()}<span class="sp"></span>${runPickHtml(modelSelect('claude')+effortSelect('claude'))}<button class="btn primary ink" type="submit">发送给 Claude</button></div>
+          <div class="row2 show">${approvalPickHtml('new')}<span class="sp"></span>${runPickHtml(modelSelect('claude')+effortSelect('claude'))}<button class="btn primary ink" type="submit">发送给 Claude</button></div>
         </div>
         <p class="note" data-newnote>${NEWNOTE.claude}</p>
       </form>
@@ -3130,7 +3130,7 @@ document.addEventListener('toggle',e=>{const d=e.target;if(!d.matches?.('.run-pi
 document.addEventListener('change',e=>{
   const i=e.target,d=i.closest?.('.run-menu')?.parentElement;
   if(d){const s=d.querySelector({'run-agent':'.thread-agent','run-model':'.model-select','run-effort':'.effort-select'}[i.name]);s.value=i.value;s.dispatchEvent(new Event('change',{bubbles:true}));return}
-  if(i.closest?.('.run-pick')){if(i.matches('.thread-agent')){chatModelChoice.set(i.form.dataset.chat,i.form.elements.model.value);syncEffortSelect(i.form)}syncRunPicks()}
+  if(i.closest?.('.run-pick')){if(i.matches('.thread-agent')){dropFull(i.form);chatModelChoice.set(i.form.dataset.chat,i.form.elements.model.value);syncEffortSelect(i.form)}syncRunPicks()}
 });
 const closeRunPick=(d,focus)=>{d.open=false;if(focus)d.querySelector('summary').focus()};
 document.addEventListener('click',e=>{
@@ -3172,14 +3172,23 @@ fitProjectSidebar(route.kind);
 // BUG-056：输入框实际高度写进 --composer-h，停靠区和“回到最新”按钮据此定位，不再写死。
 const composerRO=new ResizeObserver(es=>{for(const e of es)e.target.closest('#reader,#panel')?.style.setProperty('--composer-h',Math.ceil(e.target.getBoundingClientRect().height)+'px')});
 const composerMO=new MutationObserver(()=>{const f=chatRoot().querySelector('.col>form.composer,[data-new-chat] form.composer');if(f&&f!==composerRO.el){composerRO.disconnect();composerRO.el=f;composerRO.observe(f)}});for(const el of [reader,panel])composerMO.observe(el,{childList:true,subtree:true});
-// BUG-044：审批模式放在输入框工具栏（对照 Codex 客户端），全局生效、只影响下一轮。
-const APPROVAL_MODES=[['ask','hand','请求批准','需要权限时由你确认'],['auto','shield','帮我批准','Agent 自动审查日常操作，必要时仍请你决定'],['full','alert','完全访问权限','扩大文件和网络访问，关闭大部分执行审批']];
-function approvalPickHtml(){
-  const cur=NAV?.approvalMode||'auto',m=APPROVAL_MODES.find(x=>x[0]===cur)||APPROVAL_MODES[1],ready=!!NAV?.approvalMode;
-  return `<details class="approval-pick" data-mode="${m[0]}"><summary title="${ready?'操作审批：选择下一轮怎样批准 Agent 的操作':'工作台服务未提供审批设置，需更新服务后才能切换'}" aria-label="操作审批：${m[2]}"><svg class="ico"><use href="#i-${m[1]}"/></svg><span>${m[2]}</span></summary><div class="approval-menu" role="radiogroup" aria-label="应如何批准 Agent 操作"><p class="hint">应如何批准 Agent 操作？</p>${APPROVAL_MODES.map(([v,icon,label,desc])=>`<label data-v="${v}"><svg class="ico"><use href="#i-${icon}"/></svg><span>${label}<small>${desc}</small></span><svg class="ico tick" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-7"/></svg><input type="radio" name="approval-mode" value="${v}" ${v===m[0]?'checked':''} ${ready?'':'disabled'}></label>`).join('')}<p class="note" data-permission-note>${ready?'':'需更新工作台服务后才能切换。'}</p></div></details>`;
+// BUG-044：审批模式放在输入框工具栏（对照 Codex 客户端）。前两种是全局设置，从下一轮起生效。
+// 完全访问不是设置：只记在本页内存里，跟着选定对话的下一次发送提交一次，发出即失效；刷新、重启都不保留。
+const fullOnce=new Set();
+const takeFull=f=>{const on=fullOnce.delete(draftKey(f));if(on)syncApprovalPicks();return on};
+const dropFull=f=>{if(takeFull(f))toast('换 Agent 接手的这一轮不使用完全访问，已取消')};
+const APPROVAL_MODES=[['ask','hand','请求批准','需要权限时由你确认'],['auto','shield','帮我批准','Agent 自动审查日常操作，必要时仍请你决定'],['full','alert','完全访问权限','只用于这条对话的下一次发送；扩大文件和网络访问，关闭大部分执行审批']];
+const approvalName=v=>APPROVAL_MODES.find(x=>x[0]===v)?.[2]||'帮我批准';
+// key：对话编号，新建对话为 'new'；空值表示新对话正在等回复，这时还没有可绑定的对话。
+function approvalPickHtml(key=''){
+  const cur=fullOnce.has(key)?'full':NAV?.approvalMode||'auto',m=APPROVAL_MODES.find(x=>x[0]===cur)||APPROVAL_MODES[1],ready=!!NAV?.approvalMode;
+  const name=cur==='full'?'完全访问 · 仅下一次':m[2],note=!ready?'需更新工作台服务后才能切换。':!key?'完全访问要等这条新对话回复后再选。':NAV.fullRetired?'以前保存的「完全访问权限」已改回「帮我批准」。现在它只用于一条对话的下一次发送。':'';
+  return `<details class="approval-pick" data-mode="${m[0]}" data-key="${esc(key)}"><summary title="${ready?'操作审批：选择下一轮怎样批准 Agent 的操作':'工作台服务未提供审批设置，需更新服务后才能切换'}" aria-label="操作审批：${name}"><svg class="ico"><use href="#i-${m[1]}"/></svg><span>${name}</span></summary><div class="approval-menu" role="radiogroup" aria-label="应如何批准 Agent 操作"><p class="hint">应如何批准 Agent 操作？</p>${APPROVAL_MODES.map(([v,icon,label,desc])=>`<label data-v="${v}"><svg class="ico"><use href="#i-${icon}"/></svg><span>${label}<small>${desc}</small></span><svg class="ico tick" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-7"/></svg><input type="radio" name="approval-mode" value="${v}" ${v===m[0]?'checked':''} ${ready&&(key||v!=='full')?'':'disabled'}></label>`).join('')}<p class="note" data-permission-note>${note}</p></div></details>`;
 }
-function syncApprovalPicks(){document.querySelectorAll('.approval-pick').forEach(d=>{const open=d.open;d.outerHTML=approvalPickHtml();if(open)document.querySelector('.approval-pick').open=true})}
+function syncApprovalPicks(){document.querySelectorAll('.approval-pick').forEach(d=>{const t=document.createElement('template');t.innerHTML=approvalPickHtml(d.dataset.key);const next=t.content.firstChild;next.open=d.open;d.replaceWith(next)})}
 document.addEventListener('click',e=>{document.querySelectorAll('.approval-pick[open]').forEach(d=>{if(!d.contains(e.target))d.open=false})});
+// 旧设置的说明看过一次就收起
+document.addEventListener('toggle',e=>{const d=e.target;if(!d.matches?.('.approval-pick')||d.open||!NAV?.fullRetired)return;const approvalMode=NAV.approvalMode;fetch('/api/settings',{method:'POST',headers:{'X-Workbench':'1','Content-Type':'application/json'},body:JSON.stringify({approvalMode})}).then(r=>r.json()).then(r=>{if(r.approvalMode===approvalMode&&NAV.approvalMode===approvalMode){delete NAV.fullRetired;syncApprovalPicks()}}).catch(()=>{})},true);
 document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;const d=document.querySelector('.approval-pick[open]');if(d){d.open=false;d.querySelector('summary').focus();e.stopPropagation()}},true);
 function modelSelect(src, id=''){
   return `<select name="model" class="model-select" aria-label="模型">${modelOptions(src,chatModelChoice.get(id),id)}</select>`;
@@ -3191,11 +3200,17 @@ document.addEventListener('change', e=>{
   if(e.target.matches('form[data-chat] .effort-select') && e.target.form.dataset.chat)
     chatEffortChoice.set(e.target.form.dataset.chat,e.target.value);
   if(e.target.name==='approval-mode'&&e.target.closest('.approval-pick')){
-    const pick=e.target.closest('.approval-pick'),next=e.target.value,previous=NAV?.approvalMode||'auto',radios=[...pick.querySelectorAll('input[name=approval-mode]')],note=pick.querySelector('[data-permission-note]');
+    const pick=e.target.closest('.approval-pick'),next=e.target.value,key=pick.dataset.key,base=NAV?.approvalMode||'auto',previous=fullOnce.has(key)?'full':base,radios=[...pick.querySelectorAll('input[name=approval-mode]')],note=pick.querySelector('[data-permission-note]');
     const reset=()=>radios.forEach(r=>r.checked=r.value===previous);
-    if(next==='full'&&!confirm('完全访问权限会扩大文件和网络访问，并跳过大部分执行审批。只影响下一轮。确认启用？')){reset();return}
+    if(next==='full'){
+      const agent=pick.closest('form')?.querySelector('.thread-agent');
+      if(agent&&agent.value!==CURCONV?.src){reset();return toast('换 Agent 接手的这一轮不能使用完全访问，请等它回复后再选')}
+      if(!key||!confirm(`完全访问权限会扩大文件和网络访问，并跳过大部分执行审批。\n\n只用于${key==='new'?'这条新对话的第一次发送':'这条对话的下一次发送'}，发出后恢复「${approvalName(base)}」。确认启用？`)){reset();return}
+      fullOnce.add(key);pick.open=false;syncApprovalPicks();return toast(`完全访问只用于下一次发送，发出后恢复「${approvalName(base)}」`);
+    }
+    if(fullOnce.delete(key)&&next===base&&!NAV.fullRetired){pick.open=false;syncApprovalPicks();return toast(`已取消完全访问，恢复「${approvalName(base)}」`)}
     radios.forEach(r=>r.disabled=true);note.textContent='正在保存…';
-    fetch('/api/settings',{method:'POST',headers:{'X-Workbench':'1','Content-Type':'application/json'},body:JSON.stringify({approvalMode:next})}).then(r=>r.json()).then(r=>{if(r.error||r.approvalMode!==next)throw Error(r.error||'服务未确认设置');NAV.approvalMode=r.approvalMode;pick.open=false;syncApprovalPicks();toast('审批模式已保存，用于下一轮；进行中的任务权限不变')}).catch(()=>{reset();radios.forEach(r=>r.disabled=false);note.textContent='设置未确认保存，请确认工作台服务已更新后重试。'});
+    fetch('/api/settings',{method:'POST',headers:{'X-Workbench':'1','Content-Type':'application/json'},body:JSON.stringify({approvalMode:next})}).then(r=>r.json()).then(r=>{if(r.error||r.approvalMode!==next)throw Error(r.error||'服务未确认设置');NAV.approvalMode=r.approvalMode;delete NAV.fullRetired;pick.open=false;syncApprovalPicks();toast('审批模式已保存，用于下一轮；进行中的任务权限不变')}).catch(()=>{syncApprovalPicks();const now=[...document.querySelectorAll('.approval-pick')].find(d=>d.dataset.key===key)?.querySelector('[data-permission-note]')||note;now.textContent='设置未确认保存，请确认工作台服务已更新后重试。'});
   }
   if(e.target.name==='theme'&&e.target.closest('#settings')){
     const theme=e.target.value;
@@ -3241,7 +3256,7 @@ function composerHtml(c){
   return `${composerNotice(c)}<form class="composer" data-chat="${esc(c.id)}" data-src="${c.src}"><div class="cbox">
     ${archiveRecoveryHtml(c)}<div class="attachment-list" data-attachments></div>
     <textarea name="text" rows="1" placeholder="继续和 ${SRC[c.src]} 对话；⌘Enter 发送" aria-label="消息"></textarea>
-    <div class="ctools"><label class="attachment-picker cicon" title="添加图片或文件：每个最多 25 MB，最多 10 个；也可以粘贴或拖入"><svg class="ico"><use href="#i-clip"/></svg><input type="file" multiple hidden data-attachment-input></label>${approvalPickHtml()}<span data-upload-status></span>${runPickHtml(`${window.WorkbenchThreads?.picker(c)||''}${modelSelect(c.src,c.id)}${effortSelect(c.src,c.id)}`)}
+    <div class="ctools"><label class="attachment-picker cicon" title="添加图片或文件：每个最多 25 MB，最多 10 个；也可以粘贴或拖入"><svg class="ico"><use href="#i-clip"/></svg><input type="file" multiple hidden data-attachment-input></label>${approvalPickHtml(c.id)}<span data-upload-status></span>${runPickHtml(`${window.WorkbenchThreads?.picker(c)||''}${modelSelect(c.src,c.id)}${effortSelect(c.src,c.id)}`)}
       <button class="send" type="submit" ${c.nativeArchived?'hidden':''} aria-label="发送给 ${SRC[c.src]}" title="发送给 ${SRC[c.src]}（⌘Enter）。轮流接手：原客户端重新打开也能看到。${safety}"><svg class="ico"><use href="#i-send"/></svg></button></div>
   </div></form>`;
 }
@@ -3309,9 +3324,9 @@ document.addEventListener('click',e=>{
   if(b.matches('[data-edit-last]')) openEdit(sec); else if(b.matches('[data-edit-cancel]')) closeEdit(sec); else sendEdit(sec);
 });
 // 发送并轮询进度
-async function chatSend({id='', src, text, attachments=[], project='', model='', effort='', edit, unarchive=false, requestId, onEvent, onAccepted}){
+async function chatSend({id='', src, text, attachments=[], project='', model='', effort='', edit, unarchive=false, fullAccess=false, requestId, onEvent, onAccepted}){
   id=window.WorkbenchThreads?.target(id)||id;
-  const r=await fetch(`/api/chat/send-with-receipt?src=${src}&id=${encodeURIComponent(id)}&project=${encodeURIComponent(project)}`,{method:'POST',headers:{'X-Workbench':'1','Content-Type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({text,attachments,model,...(effort?{effort}:{}),edit,requestId,...(unarchive?{unarchive:true}:{})})}).then(r=>r.json());
+  const r=await fetch(`/api/chat/send-with-receipt?src=${src}&id=${encodeURIComponent(id)}&project=${encodeURIComponent(project)}`,{method:'POST',headers:{'X-Workbench':'1','Content-Type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({text,attachments,model,...(effort?{effort}:{}),edit,requestId,...(unarchive?{unarchive:true}:{}),...(fullAccess?{fullAccess:true}:{})})}).then(r=>r.json());
   if(r.error) throw Object.assign(new Error(r.error),{rejected:r.receipt==='rejected'});
   if(!r.ok||!r.job||(requestId&&r.job!==requestId))throw new Error('发送凭据未确认');
   onAccepted?.(r.job);
@@ -3415,13 +3430,14 @@ const EVENT_TEXT = e => e.type==='progress'?e.text: e.type==='approval-declined'
 document.addEventListener('submit', async e=>{
   const f=e.target.closest('form[data-chat]'); if(!f) return;
   e.preventDefault();
+  const queuedFull=f._queuedFull; delete f._queuedFull; // 排队时选的完全访问只跟着那条消息；中途没发成就作废
   if(e.submitter?.dataset.mode==='stop') return stopTurn(f);
   if(pendingReceipt(f)&&!localSendActive(f)){renderSendReceipt(f);return toast('请先核对上次发送，避免重复派单。')}
   if(unconfirmedRecovery.has(f.dataset.chat))return toast('上次发送结果未确认。请先核对原 Codex 会话，避免重复发送。');
   const unarchive=e.submitter?.hasAttribute('data-archive-send')===true;
   if(unarchive&&(f.dataset.src!=='codex'||!f.dataset.chat||CURCONV?.id!==f.dataset.chat||!CURCONV.nativeArchived||liveChats.has(f.dataset.chat)||f._override||f.classList.contains('busy')))return;
   if(unarchive&&f.querySelector('.thread-agent')?.value==='claude')return toast('请先将回复方选回 Codex，再恢复原会话');
-  if(await window.WorkbenchThreads?.submit(f)) return;
+  if(await window.WorkbenchThreads?.submit(f)) return dropFull(f);
   if(!f.isConnected)return;
   // T073 改写最后一条：内容来自消息里的编辑框，不动输入框里的草稿
   const ov=f._override; delete f._override;
@@ -3436,7 +3452,7 @@ document.addEventListener('submit', async e=>{
   delete f._queuedModel; delete f._queuedEffort;
   // T052④：上一轮还在进行时不再拒绝，改为排队，本轮结束后自动发出
   if(ov&&id&&liveChats.has(id)) return toast('这一轮还在进行，结束后再改写');
-  if(id&&liveChats.has(id)){ const q=QUEUE.get(id)||[]; q.push({text,attachments:[...attachments],model,effort}); QUEUE.set(id,q); f.text.value=''; f.text.classList.remove('filled'); f.attachments=[]; renderAttachments(f,false); drafts.delete(id); renderQueued(id); return toast(`已排队（第 ${q.length} 条），本轮结束后自动发送`) }
+  if(id&&liveChats.has(id)){ const q=QUEUE.get(id)||[]; q.push({text,attachments:[...attachments],model,effort,full:takeFull(f)}); QUEUE.set(id,q); f.text.value=''; f.text.classList.remove('filled'); f.attachments=[]; renderAttachments(f,false); drafts.delete(id); renderQueued(id); return toast(`已排队（第 ${q.length} 条），本轮结束后自动发送`) }
   // 同一句话 3 分钟内重复发送时先确认（复盘里有 4 对重复发送）
   if(!unarchive&&!ov&&!f._fromQueue&&id&&text&&LASTSENT.get(id)?.text===text&&Date.now()-LASTSENT.get(id).at<180000&&!confirm('这句话 3 分钟内刚发过一次，确定要再发一次吗？')) return;
   if(pendingReceipt(f)){renderSendReceipt(f);return toast('请先核对上次发送，避免重复派单。')}
@@ -3447,6 +3463,7 @@ document.addEventListener('submit', async e=>{
   }catch{return toast('无法保留发送凭据，未发送。请先复制草稿。')}
   f._fromQueue=false; if(id&&text) LASTSENT.set(id,{text,at:Date.now()});
   // T051：新建 Claude 也直接在工作台发送（不再跳 VS Code 确认）
+  const fullAccess=queuedFull??takeFull(f); // 发出即失效；没发成功也要重新选择
   const btn=f.querySelector('button[type="submit"]'); btn.disabled=true; f.text.disabled=true; f.classList.add('busy');
   const box=document.createElement('div');
   box.dataset.localTurn='1';box.dataset.conversation=id;box.dataset.state='running';box._submission={text:[submission,...attachments.map(a=>'〔工作台附件〕'+JSON.stringify(a))].join('\n').trim(),at:Date.now()};
@@ -3465,7 +3482,7 @@ document.addEventListener('submit', async e=>{
     }
     if(!f.text.value&&!f.attachments?.length){f.text.value=text;f.text.classList.toggle('filled',!!text);f.attachments=[...attachments];renderAttachments(f)}keepDraft(f)};
   box.innerHTML=`<section class="msg user"><div class="who"><span>你</span><time>刚刚</time></div><div class="body">${messageHtml([text,...attachments.map(a=>'〔工作台附件〕'+JSON.stringify(a))].join('\n'),'user')}</div></section>
-    <section class="msg progress pending ${src}"><details class="proc live" data-live-process open><summary><span class="livehead"><span class="dot running"></span><span data-live-phase>${SRC[src]} 正在处理</span><span class="el">· 已用 <span data-elapsed="${new Date().toISOString()}">0 秒</span></span></span><span data-live-peek>正在连接…</span></summary><div class="body" data-live><p class="waiting-note">正在连接…</p></div></details><div data-approvals></div></section>`;
+    <section class="msg progress pending ${src}"><details class="proc live" data-live-process open><summary><span class="livehead"><span class="dot running"></span><span data-live-phase>${SRC[src]} 正在处理</span><span class="el">· 已用 <span data-elapsed="${new Date().toISOString()}">0 秒</span></span></span><span data-live-peek>正在连接…</span></summary><div class="body" data-live><p class="waiting-note">正在连接…</p></div></details>${fullAccess?'<p class="note" data-full-turn>这一轮使用完全访问权限，大部分操作不再请你批准。</p>':''}<div data-approvals></div></section>`;
   const newChat=f.closest('[data-new-chat]');
   const newHead=newChat?.previousElementSibling;
   let pendingKey='';
@@ -3537,7 +3554,7 @@ document.addEventListener('submit', async e=>{
   };
   try{
     if(id)chatRoot().querySelectorAll('[data-not-sent]').forEach(previous=>{if(previous.dataset.conversation===id)previous.remove()});
-    const res=await chatSend({id, src, text:submission, attachments, project, model, effort, edit:ov?.edit, unarchive, requestId:receipt.id, onAccepted:job=>{box._job=job;rememberPending(job);resetInput();receipt.accepted=true;try{saveReceipt(f,receipt)}catch{}if(id)unlock();else syncSend(f)}, onEvent:ev=>{ if(ev.type==='recovering'||ev.type==='unarchived'){if(ev.type==='unarchived')updateArchive(false);liveProgress(box,{...ev,type:'progress'});return} if(ev.type==='started'&&!id&&pendingKey&&ev.threadId){const turn=pendingSubmissions.get(pendingKey);if(turn&&!turn.convId){turn.convId=src+':'+ev.threadId;renderSide()}} renderApprovalEvent(box,ev); if(ev.type==='delta'){ streamDelta(box,ev.text); return } if(ev.type==='progress'||ev.type==='tool'){ liveProgress(box,ev); return } const t=EVENT_TEXT(ev); if(t){ live.querySelector('.waiting-note')?.remove(); live.insertAdjacentHTML('beforeend',`<p class="note">${esc(t.slice(0,400))}</p>`) } }});
+    const res=await chatSend({id, src, text:submission, attachments, project, model, effort, edit:ov?.edit, unarchive, fullAccess, requestId:receipt.id, onAccepted:job=>{box._job=job;rememberPending(job);resetInput();receipt.accepted=true;try{saveReceipt(f,receipt)}catch{}if(id)unlock();else syncSend(f)}, onEvent:ev=>{ if(ev.type==='recovering'||ev.type==='unarchived'){if(ev.type==='unarchived')updateArchive(false);liveProgress(box,{...ev,type:'progress'});return} if(ev.type==='started'&&!id&&pendingKey&&ev.threadId){const turn=pendingSubmissions.get(pendingKey);if(turn&&!turn.convId){turn.convId=src+':'+ev.threadId;renderSide()}} renderApprovalEvent(box,ev); if(ev.type==='delta'){ streamDelta(box,ev.text); return } if(ev.type==='progress'||ev.type==='tool'){ liveProgress(box,ev); return } const t=EVENT_TEXT(ev); if(t){ live.querySelector('.waiting-note')?.remove(); live.insertAdjacentHTML('beforeend',`<p class="note">${esc(t.slice(0,400))}</p>`) } }});
     // BUG-095：任务已结束（含“已停止”）结果就已确定，只有服务端明确报告送达未知时才保留凭据
     if(res.delivery!=='unknown')clearReceipt(f,receipt);
     unregister(res.status==='completed');

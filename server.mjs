@@ -343,7 +343,7 @@ function nav(fold = false) {
     projectList: projectSummary(convs, tasks).map(p=>({...p,displayName:user.projectNames[p.name]||p.name})),
     chatModels: chatModels(),
     chatEfforts: chatEfforts(),
-    approvalMode:permissionSettings.get().approvalMode,
+    ...permissionSettings.get(),
     tasks,
     projects: db.prepare('SELECT project, count(*) n, max(mtime) last FROM files GROUP BY project ORDER BY last DESC').all(),
     files: s,
@@ -761,7 +761,7 @@ function cleanupPrompt(agent, scope) {
 写完告诉我一共几项、大约多大。`;
 }
 
-function dispatchChat({src,id='',text,images=[],project='',model='',effort='',edit=null,forkFrom='',unarchive=false,requestId}) {
+function dispatchChat({src,id='',text,images=[],project='',model='',effort='',edit=null,forkFrom='',unarchive=false,fullAccess=false,requestId}) {
   if(!['claude','codex'].includes(src))throw Error('请选择Agent');
   if (model !== '' && !chatModels()[src].some(([id]) => id === model)) throw Error('此模型不可用，请重新选择');
   const raw=id?id.split(':')[1]:'';
@@ -778,7 +778,7 @@ function dispatchChat({src,id='',text,images=[],project='',model='',effort='',ed
   if(!fs.existsSync(runCwd))throw Error('工作目录不存在');
   if(typeof effort!=='string'||!effortAllowed(src,model,effort,file?recentConversationSettings(file,src).model:''))throw Error('此推理强度不可用，请重新选择');
   if(edit!==null&&src==='claude'&&!file)throw Error('找不到这条对话的记录文件，不能改写');
-  const job=newJob(requestId);job.approvalMode=permissionSettings.get().approvalMode;job.src=src;job.cwd=runCwd;job.conversationId=id;
+  const job=newJob(requestId);job.approvalMode=fullAccess===true?'full':permissionSettings.get().approvalMode;job.src=src;job.cwd=runCwd;job.conversationId=id;
   try{jobJournal.track(job)}catch(e){jobs.delete(job.id);throw e}
   if(src==='claude')claudeSend(job,{sessionId:raw,text,cwd:runCwd,model,effort,edit,file,forkFrom:forkRaw}).catch(e=>{job.events.push({type:'error',message:e.message});finishJob(job,{status:'failed',error:e.message})});else codexSendJob(job,{threadId:raw,text,images,cwd:runCwd,model,effort,edit,forkFrom:forkRaw,unarchive});
   return job;
@@ -943,7 +943,8 @@ const server = http.createServer(async (req, res) => {
         if(unarchive&&(src!=='codex'||!raw||edit!==null))throw Error('仅能取消归档并在原 Codex 会话发送新消息');
         // T114：对话被原客户端占用时，可分叉成新对话在工作台继续（forkFrom = 原对话编号，id 留空）
         const forkFrom=typeof payload.forkFrom==='string'?payload.forkFrom:'';
-        const job=dispatchChat({src,id,text,images,project:q.project,model:payload.model,effort:payload.effort??'',edit,unarchive,forkFrom,requestId});
+        // 完全访问只对这一次发送有效，由用户在界面确认后随消息带来；接力和切换 Agent 不接受这个参数。
+        const job=dispatchChat({src,id,text,images,fullAccess:payload.fullAccess===true,project:q.project,model:payload.model,effort:payload.effort??'',edit,unarchive,forkFrom,requestId});
         return send(res, 200, { ok: true, job: job.id });
         }catch(e){
           // Only report a definite rejection if a durable fence rules out a delayed replay.

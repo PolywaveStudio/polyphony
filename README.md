@@ -4,7 +4,7 @@
 
 **AI 按对话存，人按任务记。** Polyphony 是一款 macOS 本机工作台。它根据 `TASKS.md`，把 Claude Code 和 Codex 的对话整理到同一张任务卡上。隔几天回来，先看上次做到哪、成果在哪、下一步做什么，再回到原对话继续。
 
-[查看交互演示](https://polywave.cn/polyphony/) · [安装与启动](#安装与启动) · [数据与隐私](#数据与隐私)
+[查看交互演示](https://polywave.cn/polyphony/) · [安装与启动](#安装与启动) · [数据与隐私](#数据与隐私) · [安全反馈](SECURITY.md)
 
 *A local dashboard that ties Claude Code and Codex conversations to the tasks in a `TASKS.md` file, so you can see where each task stands, open what was delivered, and jump back into the original conversation. macOS only; the UI is in Chinese.*
 
@@ -31,6 +31,7 @@
   ![额度用完时换 Agent](docs/desktop-relay-quota.webp)
 
 - **只拦需要你批准的操作**：Agent 要执行需要确认的命令时才提醒你；设为「离开」后自动拒绝并记进「待你决定」清单，回来再处理。
+- **三种审批方式**：「请求批准」和「帮我批准」是长期设置。「完全访问权限」不是：它只用于你选定的那条对话的下一次发送，发出后恢复原来的方式，不影响其他对话和换 Agent 接手，刷新页面或重启后也不保留。
 - **搜索**：对话、任务、工作区文件放在同一个搜索框里。
 
 ![打开成果](docs/desktop-artifact-open.webp)
@@ -43,7 +44,11 @@
 - Node.js 24 LTS（用到内置 `node:sqlite`），不依赖第三方包
 - [Claude Code](https://docs.anthropic.com/claude-code)（命令行版，已登录）
 - Codex：ChatGPT 桌面版自带的 Codex，或命令行版 `codex`（已登录）。目前只整理在桌面版和 VS Code 里开的 Codex 对话，直接在终端里开的不会列出来
+- 系统自带的 Python 3（`/usr/bin/python3`）：常驻服务和双击 `start.command` 会用到，只运行 `node server.mjs` 不需要。提示缺少时，执行 `xcode-select --install`
+- 可选：Google Chrome。Agent 需要打开网页时，工作台会启动一个独立的 Chrome，不使用你日常的登录和浏览记录。没装 Chrome 时，只有这项功能不可用
 - 可选：VS Code 和 Claude Code 扩展。「在 VS Code 继续」会用到
+
+已在这些版本上用过：macOS 15.7（Apple 芯片）、Node.js 24.15、Claude Code 2.1.296、Codex CLI 0.179.0-alpha.5.1（ChatGPT 桌面版自带）、Google Chrome 159。Claude Code 和 Codex 更新很快，其他版本可能有差异；Intel 机型没有试过。
 
 ## 安装与启动
 
@@ -106,14 +111,31 @@ my-workspace/
 |---|---|---|
 | `POLYPHONY_WORKSPACE` | 工作区路径 | `~/my-workspace` |
 | `PORT` | 端口 | `4777` |
-| `POLYPHONY_PROXY` | 设置后，工作台发起的 Claude / Codex 请求必须经这个本机代理；代理不可用时拒绝启动 Agent，不会直连 | 不设，按本机网络 |
+| `POLYPHONY_PROXY` | 让工作台启动的 Claude / Codex 走这个本机代理。能保证到什么程度，见[使用代理](#使用代理) | 不设，按本机网络 |
 | `CLAUDE_BIN` | Claude Code 可执行文件 | `~/.local/bin/claude`、Homebrew 等常见位置，再找 PATH 里的 `claude` |
 | `CODEX_BIN` | Codex 可执行文件 | ChatGPT 桌面版自带的，否则 PATH 里的 `codex` |
 | `POLYPHONY_INIT` | 设为 `0` 不自动生成 `TASKS.md` 模板 | 开 |
-| `WORKBENCH_DATA_DIR` | 索引与状态目录 | `data/` |
+| `WORKBENCH_DATA_DIR` | 索引与大部分状态的目录，不含全部数据，见[数据放在哪](#数据放在哪) | `data/` |
+| `WORKBENCH_CURRENT_CHROME` | 设为 `1` 时，Agent 可以操作你正在用的 Chrome。会改变代理的保证范围，见[使用代理](#使用代理) | 关 |
+| `WORKBENCH_NO_CLAUDE` | 设为 `1` 时，不在后台查询 Claude 订阅用量 | 不设 |
 | `WORKBENCH_PROTECTED_ROOTS` | 不允许移进回收站的目录，相对工作区，逗号分隔 | 不设 |
 
-可选：`WORKBENCH_CURRENT_CHROME=1` 让 Agent 操作你当前的 Chrome，需要先在 `chrome/` 里 `npm install`。
+### 使用代理
+
+设置 `POLYPHONY_PROXY` 后，每次启动 Agent 前都会先确认代理端口能连上。连不上就不启动，消息留在输入框里。启动之后的保证，取决于有没有开启 `WORKBENCH_CURRENT_CHROME`：
+
+| | 默认 | `WORKBENCH_CURRENT_CHROME=1` |
+|---|---|---|
+| 启动前确认代理端口可用 | 是 | 是 |
+| 把代理地址写进 Agent 的环境变量 | 是 | 是 |
+| 用 macOS 沙箱限制 Agent 进程，只能连代理和工作台自己的端口 | 是 | **否** |
+| 不理会环境变量的程序会怎样 | 连接被系统拒绝 | **可能不经过代理** |
+
+- **开启后由你的系统网络决定。** 操作现有 Chrome 时不能加这层沙箱限制，工作台只能检查端口和设置环境变量。Chrome 访问网页走它自己和系统的网络设置。需要全部流量都走代理时，请在代理软件里开启 TUN（虚拟网卡）等系统级模式，并确认它在运行；工作台不会检查这一项。
+- **使用前**先在 `chrome/` 里运行 `npm install`，并在 Chrome 里同意连接。
+- **「确认代理端口可用」只说明有程序在监听**，不代表它一定能连到外网，也不检查出口在哪里。
+- **不在保证范围内的**：工作台自带的独立 Chrome 会带代理参数启动，但没有上面的沙箱限制。点「在 VS Code 继续」或「在 Codex 继续」打开的原客户端，按它们自己的网络设置联网。
+- 不设 `POLYPHONY_PROXY` 时，一切按本机网络。
 
 ## 数据与隐私
 
@@ -126,9 +148,34 @@ my-workspace/
 - **手机传图**。工作台主界面只监听 `127.0.0.1`。手动开启「截图收件箱」的手机上传功能后，工作台会额外在所有网络接口监听 `4778` 端口，30 分钟后自动关闭。请在可信网络中使用，并妥善保管带随机口令的上传链接。
 - 工作台里删除的文件先进回收站，`TASKS.md`、`AGENTS.md`、`.git` 等受保护，不能删。
 
+### 数据放在哪
+
+`WORKBENCH_DATA_DIR` 只管索引、接力、设置和发送记录。下面这些始终在安装目录里：
+
+- `user-state.json`：对话归属、置顶等标记
+- `回收站/`：移进来的原文件
+- `附件/`：发送过的非图片文件（图片存在工作区的 `素材/截图收件箱/`）
+- `用量/`：额度读数
+- `data/chrome-profile/`：独立 Chrome 的登录状态
+- `data/*.log`：常驻服务的日志
+
+**请不要打包或分享用过的安装目录。** 要给别人用，请让对方重新克隆一份。
+
+## 测试
+
+```sh
+node --test tests/regression.mjs
+```
+
+在临时目录里用假的 Claude 和 Codex 运行，不联网，也不读你的对话。会临时占用本机 4889、4891、4892 端口。
+
+## 反馈与安全
+
+普通问题欢迎提 issue，请先去掉截图和日志里的对话内容、路径和密钥。安全问题请不要公开提交，做法见 [SECURITY.md](SECURITY.md)。
+
 ## 来历
 
-我是体验设计师，这个工作台是我和 Claude、Codex 一起做出来、自己每天在用的。代码里的注释和提交记录多是中文。欢迎提 issue。
+我是体验设计师，这个工作台是我和 Claude、Codex 一起做出来、自己每天在用的。代码里的注释和提交记录多是中文。
 
 ## 许可证
 

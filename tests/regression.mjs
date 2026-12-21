@@ -13,9 +13,9 @@ const ws=tmp+'/scope', outside=ws+'-other', data=tmp+'/cache';
 const env={TMPDIR:os.tmpdir(),HOME:tmp,PATH:process.env.PATH,CODEX_HOME:tmp+'/.codex',WORKBENCH_NO_CLAUDE:'1'};
 const code=tmp+'/app';
 fs.mkdirSync(code);
-for (const f of fs.readdirSync(path.join(import.meta.dirname,'..')).filter(f=>f.endsWith('.mjs')))
+for (const f of fs.readdirSync(path.join(import.meta.dirname,'..')).filter(f=>/\.(mjs|js|html)$/.test(f)))
   fs.copyFileSync(path.join(import.meta.dirname,'..',f),code+'/'+f);
-fs.cpSync(path.join(import.meta.dirname,'../service'),code+'/service',{recursive:true});
+for (const d of ['service','chrome']) fs.cpSync(path.join(import.meta.dirname,'..',d),code+'/'+d,{recursive:true,filter:f=>!f.includes('node_modules')});
 fs.writeFileSync(code+'/polyphony.env',[
   'PORT=4888','POLYPHONY_WORKSPACE="$HOME/scope"','WORKBENCH_DATA_DIR="$HOME/cache"',
   'CLAUDE_BIN="$HOME/tool a"','CODEX_BIN="$HOME/tool b"','POLYPHONY_INIT=0'
@@ -175,8 +175,6 @@ except RuntimeError as e: print('ERR',e)
 
 test('other sites cannot frame the workbench',async()=>{
   const {spawn}=await import('node:child_process'),{default:http}=await import('node:http');
-  for(const f of fs.readdirSync(path.join(import.meta.dirname,'..')).filter(f=>/\.(js|html)$/.test(f)))fs.copyFileSync(path.join(import.meta.dirname,'..',f),code+'/'+f);
-  fs.cpSync(path.join(import.meta.dirname,'../chrome'),code+'/chrome',{recursive:true});
   const home=tmp+'/frame';fs.mkdirSync(home);
   const child=spawn(process.execPath,['--no-warnings','server.mjs'],{cwd:code,env:{...env,HOME:home,PORT:'4889',POLYPHONY_WORKSPACE:home+'/ws',POLYPHONY_INIT:'1',WORKBENCH_DATA_DIR:home+'/data',WORKBENCH_CURRENT_CHROME:'0'},stdio:'ignore'});
   try{
@@ -210,4 +208,97 @@ test('occupied port is explained instead of a stack trace',async()=>{
     const {n,err}=await start();s.close();s.closeAllConnections();
     assert.equal(n,1);assert.match(err,want);assert.doesNotMatch(err,/EADDRINUSE|\n\s+at /);
   }
+});
+
+// 完全访问只跟着一次发送走：不存盘，不影响第二轮、其他对话、接力，也不跨重启。
+test('full access covers one send only, and an old saved setting is retired',async()=>{
+  const {spawn}=await import('node:child_process'),{default:http}=await import('node:http');
+  const home=tmp+'/perm',log=home+'/args.log',saved=home+'/data/workbench-settings.json',B='http://127.0.0.1:4892';
+  fs.mkdirSync(home+'/data',{recursive:true});fs.writeFileSync(saved,'{"approvalMode":"full"}');
+  // 假的 Claude：记下收到的权限参数，回一句话；不联网
+  fs.writeFileSync(home+'/claude',`#!${process.execPath}
+const a=process.argv.slice(2),v=k=>a[a.indexOf(k)+1],fs=require('fs');
+const id=a.includes('--resume')?v('--resume'):require('crypto').randomUUID();
+const cwd=process.cwd(),dir=${JSON.stringify(home)}+'/.claude/projects/t',ts=new Date().toISOString();
+fs.mkdirSync(dir,{recursive:true});
+fs.appendFileSync(dir+'/'+id+'.jsonl',JSON.stringify({type:'user',uuid:ts,cwd,timestamp:ts,message:{role:'user',content:v('-p')}})+'\\n'+JSON.stringify({type:'assistant',uuid:ts+'a',cwd,timestamp:ts,message:{role:'assistant',content:[{type:'text',text:'好'}]}})+'\\n');
+fs.appendFileSync(${JSON.stringify(log)},v('-p').split('\\n')[0].slice(0,20)+'='+v('--permission-mode')+'\\n');
+console.log(JSON.stringify({type:'system',session_id:id}));
+console.log(JSON.stringify({type:'result',subtype:'success',session_id:id,result:'好'}));
+`,{mode:0o755});
+  let child;
+  const req=(p,body)=>new Promise((ok,no)=>{const r=http.request(B+p,{method:body?'POST':'GET',headers:{'X-Workbench':'1','Content-Type':'application/json'}},s=>{let t='';s.on('data',d=>t+=d);s.on('end',()=>ok({code:s.statusCode,...JSON.parse(t)}))});r.on('error',no);r.end(body&&JSON.stringify(body))});
+  const until=async f=>{for(let i=0;i<80;i++){const v=await f().catch(()=>0);if(v)return v;await new Promise(z=>setTimeout(z,100))}assert.fail('等待超时')};
+  const up=async()=>{child=spawn(process.execPath,['--no-warnings','server.mjs'],{cwd:code,env:{...env,HOME:home,PORT:'4892',CLAUDE_BIN:home+'/claude',POLYPHONY_WORKSPACE:home+'/ws',POLYPHONY_INIT:'1',WORKBENCH_DATA_DIR:home+'/data',WORKBENCH_USER_FILE:home+'/user.json',WORKBENCH_CURRENT_CHROME:'0'},stdio:'ignore'});await until(()=>req('/api/health'))};
+  const down=()=>new Promise(ok=>{child.once('exit',ok);child.kill()});
+  const send=async(text,id='',extra={})=>{const r=await req('/api/chat/send?src=claude&id='+encodeURIComponent(id),{text,...extra});assert.ok(r.job,r.error);const j=await until(async()=>{const j=await req('/api/chat/job?job='+r.job);return j.done&&j});assert.equal(j.result.status,'completed');return 'claude:'+j.result.threadId};
+  const used=()=>Object.fromEntries(fs.readFileSync(log,'utf8').trim().split('\n').map(l=>l.split('=')));
+  try{
+    await up();
+    // 旧设置：启动即改回默认并写盘，界面能说明原因；选过一次后不再提示
+    assert.deepEqual(await req('/api/settings'),{code:200,approvalMode:'auto',fullRetired:true});
+    assert.equal(JSON.parse(fs.readFileSync(saved,'utf8')).approvalMode,'auto');
+    await req('/api/settings',{approvalMode:'ask'});
+    assert.deepEqual(await req('/api/settings'),{code:200,approvalMode:'ask'});
+    // 不能再存成长期设置
+    assert.equal((await req('/api/settings',{approvalMode:'full'})).code,500);
+    const a=await send('A1','',{fullAccess:true});
+    await send('A2',a);
+    const b=await send('B1');
+    await send('A3',a,{fullAccess:true});await send('B2',b);
+    for(const [i,v] of ['true',1,'full',{},null].entries())await send('X'+i,b,{fullAccess:v,approvalMode:'full'}); // 只认明确的 true
+    // 接力由服务端派发，不继承来源对话用过的完全访问，请求里写了也不认
+    const h=await req('/api/handoffs',{key:'perm_handoff_001',source:a,target:b,agent:'claude',summary:'接力',fullAccess:true,approvalMode:'full'});
+    assert.equal(h.code,200,h.error);
+    await until(async()=>Object.values(await req('/api/handoffs')).some(x=>x?.key==='perm_handoff_001'&&x.status==='completed'));
+    await send('A4',a,{fullAccess:true});
+    await down();await up();
+    assert.equal((await req('/api/settings')).approvalMode,'ask');
+    await send('A5',a);
+    const u=used(),relay=Object.keys(u).filter(k=>k.startsWith('任务交接'));
+    assert.equal(relay.length,1);
+    assert.deepEqual(u,{A1:'bypassPermissions',A2:'manual',B1:'manual',A3:'bypassPermissions',B2:'manual',X0:'manual',X1:'manual',X2:'manual',X3:'manual',X4:'manual',[relay[0]]:'manual',A4:'bypassPermissions',A5:'manual'});
+    assert.doesNotMatch(fs.readFileSync(saved,'utf8'),/full/);
+  }finally{child.kill()}
+});
+// Codex 的权限写在会话和每一轮里：完全访问那轮之后，下一轮必须重新带上普通权限和写入限制。
+test('codex goes back to confined writes on the next turn',async()=>{
+  const {createCodexSend}=await import('../codex-bridge.mjs'),{EventEmitter}=await import('node:events'),{PassThrough}=await import('node:stream');
+  const seen=[];
+  const send=createCodexSend({spawnServer:async(cwd,control,full)=>{
+    const c=new EventEmitter();Object.assign(c,{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),exitCode:null,signalCode:null});
+    c.kill=()=>{if(c.exitCode===null){c.exitCode=0;setImmediate(()=>c.emit('close',0,null))}return true};c.stdin.on('finish',c.kill);
+    const rec={full};seen.push(rec);let buf='';const out=m=>c.stdout.write(JSON.stringify(m)+'\n');
+    c.stdin.on('data',d=>{buf+=d;for(let i;(i=buf.indexOf('\n'))>=0;buf=buf.slice(i+1)){const m=JSON.parse(buf.slice(0,i));if(m.id==null)continue;
+      if(/^thread\/(start|resume)$/.test(m.method)){rec.thread=m.params.approvalPolicy;out({id:m.id,result:{thread:{id:'t1',turns:[]}}})}
+      else if(m.method==='turn/start'){rec.turn=m.params.approvalPolicy;out({id:m.id,result:{turn:{id:'u1',status:'inProgress',items:[]}}});out({method:'turn/completed',params:{threadId:'t1',turn:{id:'u1',status:'completed',items:[]}}})}
+      else out({id:m.id,result:{}})}});
+    return c;
+  }});
+  for(const approvalMode of ['full','auto','ask'])assert.equal((await send({threadId:'t1',cwd:tmp,text:'你好',approvalMode,onApproval:async()=>false,timeoutMs:5000})).status,'completed');
+  assert.deepEqual(seen,[{full:true,thread:'never',turn:'never'},{full:false,thread:'on-request',turn:'on-request'},{full:false,thread:'on-request',turn:'on-request'}]);
+});
+// 两种模式的网络差别，用本机替身验证，不碰任何外部地址：
+// 「代理」和「直连目标」都是本机端口，子进程只尝试连这两个端口。
+test('proxy: default mode confines the agent process, current-Chrome mode does not',async t=>{
+  try{execFileSync('/usr/bin/sandbox-exec',['-p','(version 1)(allow default)','/usr/bin/true'],{stdio:'ignore'})}catch{return t.skip('当前环境不能再套 sandbox-exec')}
+  const {default:net}=await import('node:net'),{execFile}=await import('node:child_process');
+  const listen=()=>new Promise(ok=>{const s=net.createServer(c=>c.destroy());s.listen(0,'127.0.0.1',()=>ok(s))});
+  const proxy=await listen(),direct=await listen(),callback=await listen(),port=s=>s.address().port,P=`http://127.0.0.1:${port(proxy)}`;
+  fs.writeFileSync(tmp+'/agent.mjs',`import net from 'node:net';
+const hit=p=>new Promise(ok=>{const s=net.connect(p,'127.0.0.1');s.once('connect',()=>{s.destroy();ok('通')});s.once('error',e=>ok(e.code))});
+const [p,d,c]=process.argv.slice(2).map(Number);console.log(JSON.stringify({proxy:await hit(p),direct:await hit(d),callback:await hit(c),env:process.env.HTTPS_PROXY}));`);
+  fs.writeFileSync(tmp+'/launch.mjs',`import {execFileSync} from 'node:child_process';
+const {prepareCurrentChromeLaunch}=await import(${JSON.stringify(code+'/chrome/tun-launch.mjs')});
+const [a,...ports]=process.argv.slice(2);
+try{const l=await prepareCurrentChromeLaunch(process.execPath,[a,...ports],{callbackPort:Number(ports[2]),env:{...process.env}});console.log(execFileSync(l.command,l.args,{env:l.env,encoding:'utf8'}).trim())}catch(e){console.log(JSON.stringify({error:e.message}))}`);
+  const run=chrome=>new Promise((ok,no)=>execFile(process.execPath,[tmp+'/launch.mjs',tmp+'/agent.mjs',port(proxy),port(direct),port(callback)].map(String),{env:{...env,POLYPHONY_PROXY:P,WORKBENCH_CURRENT_CHROME:chrome}},(e,out)=>e?no(e):ok(JSON.parse(out))));
+  const ports=port(proxy);
+  try{
+    assert.deepEqual(await run('0'),{proxy:'通',direct:'EPERM',callback:'通',env:P});
+    assert.deepEqual(await run('1'),{proxy:'通',direct:'通',callback:'通',env:P}); // 只有环境变量，没有系统级限制：README 须如实说明
+  }finally{for(const s of [direct,callback])s.close()}
+  // 代理停掉后，两种模式都不启动 Agent
+  await new Promise(ok=>proxy.close(ok));
+  for(const m of ['0','1']){const r=await new Promise((ok,no)=>execFile(process.execPath,[tmp+'/launch.mjs',tmp+'/agent.mjs',ports,1,2].map(String),{env:{...env,POLYPHONY_PROXY:P,WORKBENCH_CURRENT_CHROME:m}},(e,out)=>e?no(e):ok(JSON.parse(out))));assert.match(r.error,/代理不可用/)}
 });
