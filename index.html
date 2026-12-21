@@ -3173,7 +3173,7 @@ fitProjectSidebar(route.kind);
 const composerRO=new ResizeObserver(es=>{for(const e of es)e.target.closest('#reader,#panel')?.style.setProperty('--composer-h',Math.ceil(e.target.getBoundingClientRect().height)+'px')});
 const composerMO=new MutationObserver(()=>{const f=chatRoot().querySelector('.col>form.composer,[data-new-chat] form.composer');if(f&&f!==composerRO.el){composerRO.disconnect();composerRO.el=f;composerRO.observe(f)}});for(const el of [reader,panel])composerMO.observe(el,{childList:true,subtree:true});
 // BUG-044：审批模式放在输入框工具栏（对照 Codex 客户端）。前两种是全局设置，从下一轮起生效。
-// 完全访问不是设置：只记在本页内存里，跟着选定对话的下一次发送提交一次，发出即失效；刷新、重启都不保留。
+// 完全访问不是设置：只记在本页内存里，跟着选定对话的下一次发送提交一次，发出即失效；刷新页面后不保留。
 const fullOnce=new Set();
 const takeFull=f=>{const on=fullOnce.delete(draftKey(f));if(on)syncApprovalPicks();return on};
 const dropFull=f=>{if(takeFull(f))toast('换 Agent 接手的这一轮不使用完全访问，已取消')};

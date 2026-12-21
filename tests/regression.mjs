@@ -140,6 +140,9 @@ test('message markdown: nested links and file paths cannot inject attributes', a
     assert.deepEqual(attrs(html).filter(a=>!ok.has(a)),[],text+'\n'+html);
     assert.doesNotMatch(html,/href="javascript:/i);
   }
+  // 空链接按原文显示，不能抛错：抛错会让整条对话打不开
+  assert.equal(md('见 [文档](<>) 与 [报告](/t/a.md)').replace(/<a [^>]*>/,'<a>'),'<p>见 [文档](&lt;&gt;) 与 <a>报告</a></p>');
+  assert.equal(md('![图](<>)'),'<p>![图](&lt;&gt;)</p>');
   // 正常写法照旧
   assert.equal(md('[文档](https://a.test/x?a=1&b=2)'),'<p><a href="https://a.test/x?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">文档</a></p>');
   assert.match(md('[报告](/t/报告.md)'),/^<p><a href="\/api\/artifacts\/meta\?path=[^"]+" data-artifact-open="\/t\/报告\.md">报告<\/a><\/p>$/);
