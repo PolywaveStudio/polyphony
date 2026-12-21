@@ -454,7 +454,7 @@ function continueConv(id) {
 // 同一条对话同一时刻只有一个写入方：Claude 看 ~/.claude/sessions 注册表；Codex 由服务端写入锁拒绝（返回 locked）。
 // 审批模式由工作台设置确定；默认使用Agent原生自动审查，仍需要人的请求交给网页。
 import { spawn } from 'node:child_process';
-const CLAUDE_BIN = [process.env.CLAUDE_BIN, path.join(os.homedir(), '.local/bin/claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude'].find(p => p && fs.existsSync(p));
+import { claudeBin, MISSING } from './agent-bin.mjs';
 function claudeLive(sessionId) {
   const dir = path.join(os.homedir(), '.claude', 'sessions');
   try {
@@ -500,7 +500,8 @@ function newJob(id = Date.now().toString(36) + Math.random().toString(36).slice(
 const TURN_MIN = Number(process.env.WORKBENCH_TURN_TIMEOUT_MIN) || 60;
 const CLAUDE_TIMEOUT = TURN_MIN * 60_000;
 async function claudeSend(job, { sessionId, text, cwd, model, effort = '', edit = null, file = '', forkFrom = '' }) {
-  if (!CLAUDE_BIN) { job.events.push({ type: 'error', message: '找不到 Claude Code 命令行' }); job.result = { status: 'failed' }; job.done = true; return; }
+  const bin = claudeBin();
+  if (!bin) { job.events.push({ type: 'error', message: MISSING.claude }); job.result = { status: 'failed', delivery: 'not_sent', error: MISSING.claude }; job.done = true; return; }
   if (sessionId) { const live = claudeLive(sessionId); if (live) { job.events.push({ type: 'locked', message: '这条对话正在 VS Code 中打开，关掉那个标签后才能在这里继续' }); job.result = { status: 'locked' }; job.done = true; return; } }
   // T051：权限与 VS Code 里的 Claude 一致——auto 模式（由 Claude 判断低风险操作直接放行），加载用户的 MCP、插件与技能。
   // 需要授权的操作经 claude-approval-mcp.mjs 转到工作台网页审批（本轮一次性口令；60 秒无响应、出错一律拒绝）。
@@ -530,7 +531,7 @@ async function claudeSend(job, { sessionId, text, cwd, model, effort = '', edit 
   const env = { ...process.env, MCP_TOOL_TIMEOUT: '90000' }; delete env.CLAUDE_CODE_ENTRYPOINT;
   let child;
   try {
-    const launch = await prepareCurrentChromeLaunch(CLAUDE_BIN,args,{env,callbackPort:PORT});
+    const launch = await prepareCurrentChromeLaunch(bin,args,{env,callbackPort:PORT});
     if (job.stopRequested) { await finishJob(job,{status:'stopped',threadId:sessionId}); return; }
     child=spawn(launch.command,launch.args,{cwd:cwd||WORKSPACE,env:launch.env,stdio:['ignore','pipe','pipe']});
   } catch(e) { job.events.push({type:'error',message:e.message}); await finishJob(job,{status:'failed',error:e.message}); return; }
@@ -1002,6 +1003,17 @@ const server = http.createServer(async (req, res) => {
   } catch (e) { send(res, 500, { error: e.message }); }
 });
 
+// 启动不了时说清原因和做法，不抛英文堆栈
+server.on('error', async e => {
+  let why = `Polyphony 启动失败：${e.message}`;
+  if (e.code === 'EADDRINUSE') {
+    const same = await fetch(`http://${HOST}:${PORT}/api/health`, { signal: AbortSignal.timeout(1500) }).then(r => r.json()).then(h => h.product === 'Polyphony', () => false);
+    const change = `在 polyphony.env 里写一行 PORT=${PORT === 65535 ? PORT - 1 : PORT + 1}（或其他没被占用的端口），再重新启动`;
+    why = same ? `已经有一个 Polyphony 在运行，直接打开 http://${HOST}:${PORT} 即可。想再开一个，请${change}。`
+      : `端口 ${PORT} 已被其他程序占用，Polyphony 没有启动。请${change}。`;
+  }
+  console.error(why); process.exit(1);
+});
 server.listen(PORT, HOST, () => {
   console.log(`Polyphony 已启动：http://${HOST}:${PORT}`);
   reindex();

@@ -107,7 +107,7 @@ my-workspace/
 | `POLYPHONY_WORKSPACE` | 工作区路径 | `~/my-workspace` |
 | `PORT` | 端口 | `4777` |
 | `POLYPHONY_PROXY` | 设置后，工作台发起的 Claude / Codex 请求必须经这个本机代理；代理不可用时拒绝启动 Agent，不会直连 | 不设，按本机网络 |
-| `CLAUDE_BIN` | Claude Code 可执行文件 | `~/.local/bin/claude` 等常见位置 |
+| `CLAUDE_BIN` | Claude Code 可执行文件 | `~/.local/bin/claude`、Homebrew 等常见位置，再找 PATH 里的 `claude` |
 | `CODEX_BIN` | Codex 可执行文件 | ChatGPT 桌面版自带的，否则 PATH 里的 `codex` |
 | `POLYPHONY_INIT` | 设为 `0` 不自动生成 `TASKS.md` 模板 | 开 |
 | `WORKBENCH_DATA_DIR` | 索引与状态目录 | `data/` |

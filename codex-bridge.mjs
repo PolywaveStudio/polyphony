@@ -1,3 +1,4 @@
+import {codexBin, MISSING} from './agent-bin.mjs';
 import {stripRevisionContext,codexRevisionContext} from './revision-context.mjs';
 import {currentChromeConfig,currentChromeCodexArgs} from './chrome/current-chrome-config.mjs';
 import {prepareCurrentChromeLaunch} from './chrome/tun-launch.mjs';
@@ -16,8 +17,6 @@ export function shortThreadName(text) {
   return Array.from(String(text).split('〔工作台附件〕')[0].replace(/\s+/g, ' ').trim() || '附件对话').slice(0, 24).join('');
 }
 
-// Codex 可执行文件：CODEX_BIN 指定；否则用 ChatGPT 桌面版随附的，再退回 PATH 里的 codex
-const CODEX = process.env.CODEX_BIN || (fs.existsSync('/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex') ? '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex' : 'codex');
 
 // Factory provides process injection for offline tests; codexSend always uses the fixed binary.
 // T089 BUG-018：与桌面客户端一样加载电脑操作插件（cua_repl），否则工作台里的 Codex 没有电脑操作能力，只能退回 agent-desktop 命令行。
@@ -48,8 +47,10 @@ function outerSandboxed(permission) {
   if (permission.thread.sandbox === 'danger-full-access') return permission;
   return {thread:{...permission.thread,sandbox:'danger-full-access'},turn:{...permission.turn,sandboxPolicy:{type:'dangerFullAccess'}}};
 }
-export function createCodexSend({ spawnServer = async (cwd, control, full) => {
-  const launch=await prepareCurrentChromeLaunch(CODEX,codexArgs(control?.browser),{callbackPort:Number(process.env.PORT||4777),writable:full?undefined:codexWritable(cwd)});
+export function createCodexSend({ bin = codexBin, spawnServer = async (cwd, control, full) => {
+  const command=bin();
+  if(!command) throw new Error(MISSING.codex);
+  const launch=await prepareCurrentChromeLaunch(command,codexArgs(control?.browser),{callbackPort:Number(process.env.PORT||4777),writable:full?undefined:codexWritable(cwd)});
   if(control?.cancelled?.()) return null;
   return spawn(launch.command,launch.args,{cwd,env:launch.env,stdio:['pipe','pipe','pipe']});
 } } = {}) {

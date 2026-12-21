@@ -187,3 +187,27 @@ test('other sites cannot frame the workbench',async()=>{
     assert.match(r.headers['content-security-policy'],/frame-ancestors 'self'/);
   }finally{child.kill()}
 });
+
+// 新用户还没装好时，要说清缺什么、怎么办；装好后不用重启就能找到。
+test('missing Claude or Codex is explained, and found once installed',async()=>{
+  const {claudeBin,codexBin,MISSING}=await import(path.join(import.meta.dirname,'../agent-bin.mjs'));
+  const home=tmp+'/bins',none={home,system:[],app:home+'/none',env:{PATH:home+'/p'}};
+  assert.equal(claudeBin(none),'');assert.equal(codexBin(none),'');
+  for(const [src,name] of [['claude','CLAUDE_BIN'],['codex','CODEX_BIN']]){assert.match(MISSING[src],/没有找到/);assert.ok(MISSING[src].includes(name));assert.ok(MISSING[src].length<=160,'界面最多显示 160 字')}
+  fs.mkdirSync(home+'/p',{recursive:true});for(const n of ['claude','codex'])fs.writeFileSync(home+'/p/'+n,'',{mode:0o755});
+  assert.equal(claudeBin(none),home+'/p/claude');assert.equal(codexBin(none),home+'/p/codex');
+  assert.equal(codexBin({...none,env:{PATH:home+'/p',CODEX_BIN:home+'/typo'}}),''); // 指定错了就直说，不悄悄换成别的
+  const {createCodexSend}=await import(path.join(import.meta.dirname,'../codex-bridge.mjs'));
+  const r=await createCodexSend({bin:()=>''})({cwd:tmp,text:'你好'});
+  assert.equal(r.status,'failed');assert.equal(r.delivery,'not_sent');assert.equal(r.error,MISSING.codex);
+});
+test('occupied port is explained instead of a stack trace',async()=>{
+  const {spawn}=await import('node:child_process'),{default:http}=await import('node:http');
+  const home=tmp+'/port';fs.mkdirSync(home);
+  const start=()=>new Promise(ok=>{let err='';const c=spawn(process.execPath,['--no-warnings','server.mjs'],{cwd:code,env:{...env,HOME:home,PORT:'4891',POLYPHONY_WORKSPACE:home+'/ws',POLYPHONY_INIT:'1',WORKBENCH_DATA_DIR:home+'/data',WORKBENCH_CURRENT_CHROME:'0'},stdio:['ignore','ignore','pipe']});c.stderr.on('data',d=>err+=d);const t=setTimeout(()=>c.kill(),8000);c.on('exit',n=>{clearTimeout(t);ok({n,err})})});
+  for(const [body,want] of [['hi',/端口 4891 已被其他程序占用[^]*PORT=/],['{"schema":1,"product":"Polyphony"}',/已经有一个 Polyphony 在运行[^]*http:\/\/127\.0\.0\.1:4891/]]){
+    const s=http.createServer((q,r)=>r.end(body));await new Promise(ok=>s.listen(4891,'127.0.0.1',ok));
+    const {n,err}=await start();s.close();s.closeAllConnections();
+    assert.equal(n,1);assert.match(err,want);assert.doesNotMatch(err,/EADDRINUSE|\n\s+at /);
+  }
+});
