@@ -1,4 +1,4 @@
-[![Polyphony｜隔几天回来，也能接着做。Claude Code 和 Codex 共用一张任务卡。](docs/polyphony.jpg)](https://polywave.cn/polyphony/)
+[![Polyphony｜隔几天回来，也能接着做。把 Claude Code 和 Codex 放进同一个工作台，下方是项目概览。](docs/polyphony.jpg)](https://polywave.cn/polyphony/)
 
 # Polyphony
 
