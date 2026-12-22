@@ -99,14 +99,28 @@ const TASKS_TEMPLATE = `# 任务板
 |---|---|---|---|---|---|---|
 | T001 | 示例：给作品集加一个提问入口 | Claude | doing | \`项目/示例/\` | ${new Date().toLocaleDateString('sv')} 方案已定，原型待做 | 让 Codex 按方案实现 |
 `;
+// 示例交接：任务卡的「最后结论」等几行从这里读，写法见 README「交接文件」
+const HANDOFF_DIR = path.join('项目', '示例', 'lanes', 'T001-Claude-提问入口');
+const HANDOFF_TEMPLATE = `# T001 · 给作品集加一个提问入口
+
+状态：doing
+新增：
+- 入口放在首屏下方，点开后先给三个推荐问题
+- 手机上改成底部弹出
+产物：\`项目/示例/\`
+风险：推荐问题还没有拿真实访客试过
+下一步：让 Codex 按方案实现
+`;
 export function ensureWorkspace() {
   if (process.env.POLYPHONY_INIT === '0') return false;
   fs.mkdirSync(WORKSPACE, {recursive:true});
   const file = path.join(WORKSPACE, 'TASKS.md');
   if (fs.existsSync(file)) return false;
   fs.writeFileSync(file, TASKS_TEMPLATE);
-  fs.mkdirSync(path.join(WORKSPACE, '项目', '示例'), { recursive: true });
-  console.log('已在工作区生成 TASKS.md 模板与 项目/示例/：' + WORKSPACE);
+  const lane = path.join(WORKSPACE, HANDOFF_DIR), handoff = path.join(lane, 'HANDOFF.md');
+  fs.mkdirSync(lane, { recursive: true });
+  if (!fs.existsSync(handoff)) fs.writeFileSync(handoff, HANDOFF_TEMPLATE);
+  console.log('已在工作区生成 TASKS.md、示例项目和交接模板：' + WORKSPACE);
   return true;
 }
 ensureWorkspace();

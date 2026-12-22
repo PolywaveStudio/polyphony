@@ -69,6 +69,17 @@ test('workspace, both sources, new projects, history and degraded mode',async()=
   Object.assign(process.env,env,{POLYPHONY_INIT:'1',POLYPHONY_WORKSPACE:ws,WORKBENCH_DATA_DIR:data});
   const idx=await import(code+'/indexer.mjs');
   assert.equal(idx.readTasks()[0].project,'示例');
+  // 首次启动附带的交接模板，要能被任务卡读出来
+  const {taskResume}=await import(code+'/resume.mjs'),card=()=>taskResume(idx.readTasks()[0],{workspace:ws,convsFor:()=>[],lastReply:()=>null});
+  const handoffFile=ws+'/项目/示例/lanes/T001-Claude-提问入口/HANDOFF.md',first=card();
+  assert.equal(first.conclusions[0].from,'项目/示例/lanes/T001-Claude-提问入口/HANDOFF.md');
+  assert.equal(first.conclusions[0].status,'doing');assert.equal(first.conclusions[0].items.length,2);
+  assert.ok(first.risk);assert.ok(first.links.some(l=>l.path==='项目/示例'));
+  // 按 README 说的在末尾追加一轮：取最新一轮，没写的字段沿用上一轮
+  const before=fs.readFileSync(handoffFile,'utf8');
+  fs.appendFileSync(handoffFile,'\n---\n\n状态：done\n新增：原型已经做完\n');
+  assert.deepEqual([card().conclusions[0].status,card().conclusions[0].text,card().risk],['done','原型已经做完',first.risk]);
+  fs.writeFileSync(handoffFile,before);
   const ts='2026-01-01T00:00:00Z';
   const dir=tmp+'/.claude/projects/fixture';
   fs.mkdirSync(dir,{recursive:true});fs.mkdirSync(outside);
