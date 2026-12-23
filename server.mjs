@@ -26,7 +26,7 @@ import readline from 'node:readline';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { openDb, buildIndex, readTasks, projectNames, claudeEditPoint, WORKSPACE } from './indexer.mjs';
+import { openDb, buildIndex, readTasks, searchTasks, projectNames, claudeEditPoint, WORKSPACE } from './indexer.mjs';
 
 
 const HOST = '127.0.0.1';
@@ -373,8 +373,8 @@ function snippet(text, ts, r = 70) {
   return (s > 0 ? '…' : '') + text.slice(s, i + r * 1.5).replace(/\s+/g, ' ') + '…';
 }
 function search(q, src) {
-  const ts = terms(q); if (!ts.length) return { convs: [], files: [] };
-  const out = { convs: [], files: [] };
+  const ts = terms(q); if (!ts.length) return { tasks: [], convs: [], files: [] };
+  const out = { tasks: src ? [] : searchTasks(ts), convs: [], files: [] };
   const p = []; let w = where('m.text', ts, p);
   if (src) { w += ' AND convs.src=?'; p.push(src); }
   const hits = db.prepare(`SELECT convs.id, count(*) AS hits, min(CAST(m.seq AS INTEGER)) AS seq

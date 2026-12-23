@@ -488,7 +488,7 @@ export function readTasks() {
   if (!fs.existsSync(file)) return [];
   const out = [];
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    if (!/^\|\s*T\d{3}\s*\|/.test(line)) continue;
+    if (!/^\|\s*T\d{3}(?:-[A-Z]\d?)?\s*\|/.test(line)) continue;
     const c = line.split('|').slice(1, -1).map(s => s.trim());
     const t = { id: c[0], name: c[1], owner: c[2], status: c[3], output: c[4], handoff: c[5], next: c[6] };
     // 任务所属项目：产物路径里第一个存在的 项目/<名称>，否则看任务名里是否含项目名
@@ -497,6 +497,21 @@ export function readTasks() {
     out.push(t);
   }
   return out;
+}
+
+// 任务表直接读取，编辑后无需重建全文索引。
+export function searchTasks(terms) {
+  if (!terms.length) return [];
+  const words = terms.map(word => word.toLowerCase());
+  const exact = [], partial = [];
+  for (const task of readTasks()) {
+    const id = task.id.toLowerCase();
+    const fields = [id, task.name, task.owner, task.project, task.status].map(value => String(value || '').toLowerCase());
+    if (!words.every(word => fields.some(value => value.includes(word)))) continue;
+    const { id: taskId, name, project, status } = task;
+    (words.includes(id) ? exact : partial).push({ id: taskId, name, project, status });
+  }
+  return [...exact, ...partial].slice(0, 60);
 }
 
 export async function buildIndex(log = () => {}) {

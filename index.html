@@ -1620,7 +1620,7 @@ body{--side-width:clamp(200px,var(--sidebar-w,232px),360px)}
   <div class="brand"><svg class="brand-word" viewBox="0 -31 692 151" aria-hidden="true"><g fill="currentColor" fill-rule="evenodd"><g class="pv pv-0"><path transform="translate(4)" d="M0 27H43C66 27 79 38 79 57C79 75 67 84 46 90L24 96V112H0ZM24 47V70L43 66C50 64 55 61 55 56C55 50 50 47 42 47Z"/></g><g class="pv pv-1"><path transform="translate(90)" d="M36 16C61 16 72 30 72 52V78C72 100 60 114 36 114C12 114 0 100 0 78V52C0 30 12 16 36 16ZM28 50L22 77C21 85 25 92 32 92C39 92 43 88 44 80L50 52C51 44 47 38 40 38C33 38 29 42 28 50Z"/></g><g class="pv pv-2"><path transform="translate(170)" d="M0 6H23V87Q23 92 28 92L58 86L52 112H0Z"/></g><g class="pv pv-3"><path transform="translate(218)" d="M0 23H25L39 57L52 23H77L51 82V112H27V82Z"/></g><g class="pv pv-4"><path transform="translate(305)" d="M0 27H43C66 27 79 38 79 57C79 75 67 84 46 90L24 96V112H0ZM24 47V70L43 66C50 64 55 61 55 56C55 50 50 47 42 47Z"/></g><g class="pv pv-5"><path transform="translate(391)" d="M0 17H23V57L47 51V17H70V112H47V74L23 80V112H0Z"/></g><g class="pv pv-6"><path transform="translate(469)" d="M36 4C61 4 72 18 72 40V78C72 100 60 114 36 114C12 114 0 100 0 78V40C0 18 12 4 36 4ZM29 38L22 77C21 85 25 92 32 92C39 92 43 88 44 80L51 40C52 32 48 26 40 26C33 26 30 30 29 38Z"/></g><g class="pv pv-7"><path transform="translate(549)" d="M0 22H23L44 68V22H66V112H43L22 66V112H0Z"/></g><g class="pv pv-8"><path transform="translate(622)" d="M0 31H23L34 58L46 31H65L45 79V112H22V79Z"/></g></g></svg><span class="sr-only">Polyphony</span><span class="sp"></span><button class="btn" id="index-warning" hidden data-act="maintenance">索引待更新</button><button class="btn" id="help" aria-label="帮助与维护" title="帮助与维护（?）"><svg class="ico"><use href="#i-help"/></svg></button></div>
   <div class="side-top">
     <button class="new-chat-entry" type="button" data-act="newchat"><svg class="ico"><use href="#i-plus"/></svg><span>新建对话</span><kbd>N</kbd></button>
-    <label class="side-search"><svg class="ico"><use href="#i-search"/></svg><input id="q" type="search" autocomplete="off" placeholder="搜索对话和文件" aria-label="搜索对话和文件"><kbd>/</kbd></label>
+    <label class="side-search"><svg class="ico"><use href="#i-search"/></svg><input id="q" type="search" autocomplete="off" placeholder="搜索任务、对话和文件" aria-label="搜索任务、对话和文件"><kbd>/</kbd></label>
   </div>
   <div class="side-main" id="side-scroll"><div id="side-main"></div><i class="side-ind" aria-hidden="true"></i></div>
   <details class="usage-dock" id="usage-dock"><summary tabindex="-1" aria-label="订阅用量"><span class="quota-summary" id="usage-summary"></span></summary><div class="usage" id="usage"></div></details>
@@ -1654,7 +1654,7 @@ body{--side-width:clamp(200px,var(--sidebar-w,232px),360px)}
   <h3>帮助与维护</h3><h4>快捷键</h4>
   <table>
     <tr><td><kbd>N</kbd></td><td>新建对话</td></tr>
-    <tr><td><kbd>/</kbd></td><td>搜索对话和文件</td></tr>
+    <tr><td><kbd>/</kbd></td><td>搜索任务、对话和文件</td></tr>
     <tr><td><kbd>1</kbd>–<kbd>4</kbd></td><td>需要你处理、全部对话、全部任务、最近文件</td></tr>
     <tr><td><kbd>↑</kbd> <kbd>↓</kbd> 或 <kbd>J</kbd> <kbd>K</kbd></td><td>在列表页里上下选择</td></tr>
     <tr><td><kbd>Enter</kbd></td><td>对话：回到原客户端继续；任务：进入任务；文件：打开</td></tr>
@@ -2075,6 +2075,11 @@ function fileRow(f, extra=''){
   return `<button class="row" data-kind="file" data-id="${esc(f.path)}"><span class="t"><span class="tt">${hl(esc(f.name))}</span></span>
     <span class="s"><span>${fmtDate(f.mtime)}</span><span>${fmtSize(f.size)}</span></span><span class="p" title="${esc(dir)}">${esc(dir)}</span>${extra}</button>`;
 }
+function searchTaskRow(t){
+  const status=TSTATUS[t.status]||t.status;
+  return `<button type="button" class="row" data-kind="task" data-id="${esc(t.id)}"><span class="t"><span class="tid">${esc(t.id)}</span><span class="tt">${esc(t.name)}</span></span>
+    <span class="s"><span>${esc(status)}</span><span>${esc(projectLabel(t.project||''))}</span></span></button>`;
+}
 function taskRow(t){
   const nv=NAV.tasks.find(x=>x.id===t.id)||{};
   return `<button class="row" data-kind="task" data-id="${t.id}"><span class="t"><span class="tid">${t.id}</span><span class="tt">${esc(t.name)}</span></span>
@@ -2222,9 +2227,11 @@ async function renderList(){
   }
   if(r.kind==='search'){
     const res=await api(`/api/search?q=${encodeURIComponent(q)}`);
-    const head=crumb([['搜索'],[`“${esc(q)}”`]], res.convs.length+res.files.length);
-    if(!res.convs.length && !res.files.length) return done(head+`<div class="empty"><h3>没有找到“${esc(q)}”</h3>换个说法，或者用空格分开多个词。刚发生的对话可以先点右上角“更新索引”。</div>`);
+    const tasks=res.tasks||[], count=tasks.length+res.convs.length+res.files.length;
+    const head=crumb([['搜索'],[`“${esc(q)}”`]], count);
+    if(!count) return done(head+`<div class="empty"><h3>没有找到“${esc(q)}”</h3>换个说法，或者用空格分开多个词。刚发生的对话可以先点右上角“更新索引”。</div>`);
     return done(head+
+      (tasks.length?`<div class="group"><h2><span>任务</span><span>${tasks.length}${tasks.length>=60?'+':''}</span></h2>${tasks.map(searchTaskRow).join('')}</div>`:'')+
       (res.convs.length?`<div class="group"><h2><span>对话</span><span>${res.convs.length}${res.convs.length>=60?'+':''}</span></h2>${res.convs.map(c=>convRow(c,`<span class="snip">${hl(esc(c.snippet))}</span>`)).join('')}</div>`:'')+
       (res.files.length?`<div class="group"><h2><span>文件</span><span>${res.files.length}${res.files.length>=60?'+':''}</span></h2>${res.files.map(f=>fileRow(f,`<span class="snip">${hl(esc(f.snippet))}</span>`)).join('')}</div>`:''));
   }
@@ -2268,7 +2275,12 @@ function autoPick(){
     <dt>第三步</dt><dd>回收站里的内容随时能恢复到原位置。确认不要了再“清空回收站”，清空后无法恢复。</dd>
     <dt>也可以</dt><dd>在任意文件的预览页直接点“移到回收站”。</dd></dl>` : '';
 }
-function kindOf(id){ const b=rows().find(x=>x.dataset.id===id); return b?b.dataset.kind:(/^T\d{3}$/.test(id)?'task':/^(claude|codex):/.test(id)?'conv':/^cand:/.test(id)?'cand':id==='brief'?'brief':/^proj:/.test(id)?'proj':/^trash:/.test(id)?'trash':'file') }
+function kindOf(id){ const b=rows().find(x=>x.dataset.id===id); return b?b.dataset.kind:(/^T\d{3}(?:-[A-Z]\d?)?$/.test(id)?'task':/^(claude|codex):/.test(id)?'conv':/^cand:/.test(id)?'cand':id==='brief'?'brief':/^proj:/.test(id)?'proj':/^trash:/.test(id)?'trash':'file') }
+function activateListRow(row){
+  const { id, kind }=row.dataset;
+  if(route.kind==='search'&&kind==='task') return go('task',id);
+  return openItem(id,kind);
+}
 function openItem(id, kind=kindOf(id), projectView, restore=false){
   if(kind!=='proj') saveProjectPos();
   setSel(id); markCurrent();
@@ -2556,9 +2568,9 @@ function resumeCardHtml(r){
   const link=l=>l.href?`<a class="rlink" href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.label)} ↗</a>`
     :`<button class="rlink" data-act="open" data-path="${esc(l.path)}" data-how="${/\.[a-z0-9]+$/i.test(l.path)?'default':'finder'}" title="${esc(l.path)}">${esc(l.label)}</button>`;
   return `<section class="resume"><header><a href="#/task/${esc(r.id)}" class="tid">${esc(r.id)}</a><b>${esc(r.name)}</b><span class="pill ${esc(r.status)}"><span class="dot ${esc(r.status)}"></span>${TSTATUS[r.status]||esc(r.status)}</span>${st?`<span class="rst">${esc(st)}</span>`:''}</header>
+    ${r.links.length?`<div class="rrow"><div class="rk">成果在哪</div><div class="rv rlinks">${r.links.map(link).join('')}</div></div>`:''}
     ${taskContextHtml(r.context)}
     ${r.conclusions.map(c=>`<div class="rrow"><div class="rk">${c.conv?'最近对话':'最后结论'}</div><div class="rv">${c.items?`${resumeItems(c.items.map(x=>inline(esc(x))))}${c.more?`<span class="note">另有 ${c.more} 条，见来源</span>`:''}`:`<p>${inline(esc(c.text))}</p>`}<span class="rfrom">来源：${c.conv?`<a href="${hashOf('c',c.conv)}">${esc(c.from)}</a>`:esc(c.from)}</span></div></div>`).join('')||'<div class="rrow"><div class="rk">最后结论</div><div class="rv"><p class="note">还没有交接记录或对话答复</p></div></div>'}
-    ${r.links.length?`<div class="rrow"><div class="rk">成果在哪</div><div class="rv rlinks">${r.links.map(link).join('')}</div></div>`:''}
     ${r.next.length?`<div class="rrow"><div class="rk">下一步</div><div class="rv">${r.next.map(n=>`<p>${esc(n.text)} <span class="rfrom">（${esc(n.from.split('/').slice(-2).join('/'))}）</span></p>`).join('')}</div></div>`:''}
     ${r.risk?`<div class="rrow"><div class="rk">注意</div><div class="rv"><p class="note">${esc(r.risk)}</p></div></div>`:''}
     <footer><button class="btn primary ink" data-act="brief" data-task="${esc(r.id)}" data-project="${esc(r.project||'')}">带着这份简报新建对话</button>${r.latest?`<a class="btn" href="${hashOf('c',r.latest.id)}">在最近对话继续 · ${esc(cleanTitle(r.latest.title).slice(0,18))}</a>`:''}</footer></section>`;
@@ -3972,7 +3984,7 @@ async function togglePin(id){
 document.addEventListener('click', async e=>{
   const oc=e.target.closest('[data-open-conv]'); if(oc){ e.preventDefault(); return openItem(oc.dataset.openConv,'conv') }
   const b=e.target.closest('button'); if(!b) return;
-  if(b.classList.contains('row')){ if(b.dataset.kind==='projlink') return go('project', b.dataset.id); document.body.classList.add('reading'); return openItem(b.dataset.id, b.dataset.kind) }
+  if(b.classList.contains('row')){ if(b.dataset.kind==='projlink') return go('project', b.dataset.id); document.body.classList.add('reading'); return activateListRow(b) }
   const act=b.dataset.act;
   if(act==='back'){ if(document.body.dataset.mode==='new') return onRoute(); return document.body.classList.remove('reading') }
   if(act==='now-open'){ const g=reader.querySelector(`[data-now-group="${CSS.escape(b.dataset.group)}"]`); if(g){ g.open=true; g.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'}) } return }
@@ -4114,7 +4126,7 @@ document.addEventListener('keydown', e=>{
     if(route.kind==='task') return go('tasks');
     return;
   }
-  if(e.key==='Enter' && e.target.id==='q'){ e.preventDefault(); e.target.blur(); const f=rows()[0]; if(f) openItem(f.dataset.id, f.dataset.kind); return }
+  if(e.key==='Enter' && e.target.id==='q'){ e.preventDefault(); e.target.blur(); const f=rows()[0]; if(f) activateListRow(f); return }
   if(!inField&&(e.metaKey||e.ctrlKey)&&e.key==='ArrowDown'&&$('#newpill')){ e.preventDefault(); jumpLatest(); return }
   if(inField || e.metaKey || e.ctrlKey || e.altKey) return;
   // 分组目录出现时，中栏隐藏的任务行不参与上下键导航。

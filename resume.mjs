@@ -41,7 +41,11 @@ export function findLinks(text, workspace) {
 export function laneDirs(workspace, project, taskId) {
   if (!project) return [];
   const base = path.join(workspace, '项目', project, 'lanes');
-  try { return fs.readdirSync(base, {withFileTypes: true}).filter(e => e.isDirectory() && e.name.startsWith(taskId + '-')).map(e => path.join('项目', project, 'lanes', e.name)); } catch { return []; }
+  try {
+    return fs.readdirSync(base, {withFileTypes: true})
+      .filter(entry => entry.isDirectory() && entry.name.match(/^(T\d{3}(?:-[A-Z]\d?)?)-/)?.[1] === taskId)
+      .map(entry => path.join('项目', project, 'lanes', entry.name));
+  } catch { return []; }
 }
 
 // 两句话是否基本相同（字符二元组重合度），用于去掉重复的“下一步”
@@ -102,6 +106,9 @@ export function taskResume(task, {workspace, convsFor, lastReply}) {
   if (task.next && task.next !== '—') next.push({text: clip(task.next, 300), from: 'TASKS.md'});
   if (handoff?.['下一步'] && !(next.length && (context || similar(handoff['下一步'], task.next)))) next.push({text: clip(handoff['下一步'], 300), from: handoffPath});
   const links = findLinks([task.output, task.handoff, task.next, handoff?.['产物']].join('\n'), workspace);
+  if (handoffPath && !links.some(link => link.path === handoffPath)) {
+    links.push({kind: 'file', label: '交接记录 · HANDOFF.md', path: handoffPath});
+  }
   for (const dir of lanes) if (!links.some(l => l.path === dir)) links.push({kind: 'file', label: dir.split('/').slice(-1)[0], path: dir});
   return {
     id: task.id, name: task.name, status: task.status, owner: task.owner, project: task.project,
